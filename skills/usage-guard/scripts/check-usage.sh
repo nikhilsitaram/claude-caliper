@@ -78,11 +78,12 @@ die() {
 }
 if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
   # Usually the tap isn't wired. But if the default ~/.claude/queue holds state
-  # while we read elsewhere, the wrapper is most likely writing there — e.g. a
-  # QUEUE_STATE_FILE/QUEUE_STATE_DIR set on the statusLine command only (#352).
+  # while we read elsewhere, the wrapper is most likely writing there: a copied
+  # wrapper from before #352 (it ignored CLAUDE_CONFIG_DIR), or a
+  # QUEUE_STATE_FILE/QUEUE_STATE_DIR set on the statusLine command only.
   other="$HOME/.claude/queue"
   if [ "$other" != "$(queue_state_dir)" ] && { [ -f "$other/state.json" ] || ls "$other"/state.d/*.json >/dev/null 2>&1; }; then
-    echo "Hint: $other has usage state but this run reads $(queue_state_dir). Point the statusLine's QUEUE_STATE_FILE/QUEUE_STATE_DIR at the same dir, or drop them (both sides default to \$CLAUDE_CONFIG_DIR/queue)." >&2
+    echo "Hint: $other has usage state but this run reads $(queue_state_dir). Copy statusline-wrapper.sh from the plugin again (older copies ignore CLAUDE_CONFIG_DIR), and don't set QUEUE_STATE_FILE/QUEUE_STATE_DIR on the statusLine command alone." >&2
   fi
   die 1 "no usage state file yet — the queue statusline wrapper isn't capturing usage. Fix: settings.json statusLine must point to the queue statusline-wrapper.sh; let the terminal render once."
 fi

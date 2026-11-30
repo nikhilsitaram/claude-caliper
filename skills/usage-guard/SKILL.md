@@ -149,7 +149,7 @@ NOT auto-resume — so an interrupted `--queue` run isn't silently lost.
   after the CronCreate above (steps 4/6): `guard-marker.sh clear`.
 
 If a rate limit hits while the marker is live, the hook copies it to
-`pending-resume.json` beside the usage state (a breadcrumb). **At the start of any
+`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/queue/pending-resume.json` (a breadcrumb). **At the start of any
 `/usage-guard` run, check for that file; if present, fold its task/env into this
 run and delete it** so it isn't picked up twice. The hook is opt-in (a plugin
 can't edit settings.json) — wiring + caveats in the README.
