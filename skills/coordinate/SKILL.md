@@ -39,7 +39,7 @@ Run this at start, after every merge, and after every pane report or resume:
    - **0:** spawn.
    - **10:** stop starting panes. Running panes carry on.
    - **2:** a transient read failure, common right after a window reset (when `--resume` fires). Re-run once after about 5s.
-   - **1, or 2 twice:** usage can't be read (the statusline tap may not be wired; see the queue README). Tell the user once that usage gating is off, then carry on ungated.
+   - **1, or 2 twice:** usage can't be read (the statusline tap may not be wired; see the queue README). Tell the user once that usage gating is off, quoting check-usage's stderr: its `STATE_FILE=` line and any hint show a tap writing to a different directory. Then carry on ungated.
 
    `STALE=yes` means the reading lags while panes keep using the window, so treat it as a floor.
 3. Spawn the pane with `./skills/handoff/scripts/spawn-pane.sh <slug> <main checkout>`. Add `--perm-mode <mode>` with your own permission mode (e.g. `auto`, `acceptEdits`) when it isn't the default, so an auto-mode run doesn't stall on a pane's prompts. Then record it: `caliper-coordinate set <slug> --status running --pane-name <NAME> --session-id <SESSION_ID>`. On `LAUNCHED=timeout` or a failure, close any half-started pane by its `SESSION_ID`, leave the item queued, and report.

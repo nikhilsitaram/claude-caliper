@@ -4,8 +4,8 @@ Work a task autonomously and continuously, checking 5-hour usage-window
 consumption at each checkpoint, and stop cleanly at a threshold (default 99%)
 instead of getting rate-limited mid-action.
 
-```
-/usage-guard [--queue] [--at <pct>] <task>
+```text
+/usage-guard [--queue] [--at <pct>] [--window 5h|7d] <task>
 ```
 
 - **Default:** at the threshold, stop and report what's done + what's still open.
@@ -13,18 +13,21 @@ instead of getting rate-limited mid-action.
   next 5-hour block. The continuation re-invokes `/usage-guard --queue`, so a task
   bigger than one block chains block-to-block until the open list is empty.
 - **`--at <pct>`:** override the threshold.
+- **`--window 7d`:** guard the weekly cap instead of the 5-hour block (a `--queue`
+  run then resumes after the weekly reset).
 
 ## Requirement
 
 Reads usage from the **`queue` skill's** per-session state
-(`~/.claude/queue/state.d/<session_id>.json`), kept fresh by its statusline
+(`state.d/<session_id>.json` under `$CLAUDE_CONFIG_DIR/queue`, else
+`~/.claude/queue`), kept fresh by its statusline
 wrapper. Set that up first — see `../queue/README.md`.
 `scripts/check-usage.sh [--window 5h|7d] [threshold]` reads *this session's* file
 when it exists (`SOURCE=own`, authoritative — no other account can skew it);
 absent one, it falls back to the freshest per-session file with a numeric value
 (`SOURCE=fallback`/`legacy`), which on a multi-account machine may be another
 session's number. It exits `0` (under) / `10` (at/over) / `1|2` (no data) / `64`
-(bad flag). `--window 7d` guards the weekly cap instead of the 5-hour block.
+(bad flag), and prints the `STATE_FILE=` it read (on errors too).
 Honors `QUEUE_STATE_DIR` (and `QUEUE_STATE_FILE` to pin a single legacy file).
 macOS/BSD only.
 
@@ -52,7 +55,9 @@ It does **not** auto-resume: the next `/usage-guard` run checks for the breadcru
 and offers to pick the work back up. Outside an active run it no-ops.
 
 A plugin can't edit your `settings.json`, so this is opt-in — wire the one hook
-yourself (copy the script to a stable path, as with the queue statusline tap):
+yourself (copy the script to a stable path, as with the queue statusline tap, and
+copy it again after a plugin update; with a non-default `CLAUDE_CONFIG_DIR`, use
+that dir in place of `~/.claude`):
 
 ```jsonc
 // ~/.claude/settings.json

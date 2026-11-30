@@ -26,8 +26,9 @@
 # from the wrong config dir is visible at a glance.
 #
 # Config (env): QUEUE_STATE_DIR (default $CLAUDE_CONFIG_DIR/queue, else
-# ~/.claude/queue), QUEUE_STATE_FILE (unset; set to pin a single legacy state file). State is keyed per session under
-# state.d/ so another account's session can't poison this one — see resolve-state.sh.
+# ~/.claude/queue), QUEUE_STATE_FILE (unset; set to pin a single legacy state
+# file). State is keyed per session under state.d/ so another account's session
+# can't poison this one — see resolve-state.sh.
 set -u
 
 # shellcheck source=../../queue/scripts/resolve-state.sh

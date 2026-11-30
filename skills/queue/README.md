@@ -26,9 +26,11 @@ the same stdin to it instead of rendering its own line.
 ### State is keyed per session
 
 The state file is **per session**: the wrapper writes
-`~/.claude/queue/state.d/<session_id>.json`, keying on the `session_id` the
-statusline payload carries. This matters because `~/.claude/queue` is shared by
-every Claude session on the machine — and a session signed into a *different*
+`<state dir>/state.d/<session_id>.json`, keying on the `session_id` the
+statusline payload carries. The state dir is `$CLAUDE_CONFIG_DIR/queue`, or
+`~/.claude/queue` when `CLAUDE_CONFIG_DIR` is unset; the wrapper and every reader
+resolve it the same way. Per-session keying matters because that dir is shared by
+every Claude session using the config dir — and a session signed into a *different*
 account or plan reports *its* usage. Without per-session keying, such a session
 could overwrite yours (e.g. a payload with no `five_hour` window nulled the 5h
 reading; a foreign weekly percentage on the same Monday reset silently replaced
@@ -67,7 +69,11 @@ consumer scripts select the window with `--window 5h|7d` (default `5h`).
 
 Point your `statusLine` command at the wrapper. Because plugin cache paths change
 on update, the robust setup is to copy the wrapper to a stable location and point
-`settings.json` there:
+`settings.json` there. The copy doesn't update itself: copy it again after a
+plugin update. With a non-default `CLAUDE_CONFIG_DIR`, use that dir in place of
+`~/.claude` below. Don't set `QUEUE_STATE_FILE`/`QUEUE_STATE_DIR` on the
+`statusLine` command alone — the readers run in the session and wouldn't see it,
+so they'd read a different dir (`check-usage.sh` prints the `STATE_FILE=` it read).
 
 ```bash
 mkdir -p ~/.claude/queue
@@ -111,7 +117,7 @@ first API response of a session.
 
 | Var | Default | Purpose |
 |-----|---------|---------|
-| `QUEUE_STATE_DIR` | `~/.claude/queue` | Directory holding per-session state under `state.d/` |
+| `QUEUE_STATE_DIR` | `$CLAUDE_CONFIG_DIR/queue`, else `~/.claude/queue` | Directory holding per-session state under `state.d/` |
 | `QUEUE_STATE_FILE` | _(unset)_ | Pin a single legacy state file instead of per-session keying (back-compat / tests) |
 | `QUEUE_STATUSLINE` | _(unset)_ | External statusline command to forward stdin to; unset renders the built-in line |
 
@@ -131,6 +137,7 @@ first API response of a session.
 - `scripts/compute-fire.sh` — resolves reset time (or an explicit epoch) into a one-shot cron expression.
 - `scripts/statusline-wrapper.sh` — the statusline tap.
 
-Tests: `tests/queue/caliper-test_compute_fire.sh` (compute-fire unit tests) and
+Tests: `tests/queue/caliper-test_compute_fire.sh` (compute-fire unit tests),
 `tests/queue/caliper-test_statusline_seam.sh` (end-to-end: wrapper → state file →
-both consumers).
+both consumers) and `tests/queue/caliper-test_config_dir.sh` (state-dir
+resolution under `CLAUDE_CONFIG_DIR`).
