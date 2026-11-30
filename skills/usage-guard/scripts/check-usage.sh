@@ -22,9 +22,13 @@
 # stale (not falsely fresh). STALE=yes|no applies the same >90s cutoff as
 # compute-fire.sh, so both consumers of captured_at agree on one threshold.
 #
-# Config (env): QUEUE_STATE_DIR (default ~/.claude/queue), QUEUE_STATE_FILE (unset;
-# set to pin a single legacy state file). State is keyed per session under
-# state.d/ so another account's session can't poison this one — see resolve-state.sh.
+# STATE_FILE (stdout, and on every error line) names the file read, so a read
+# from the wrong config dir is visible at a glance.
+#
+# Config (env): QUEUE_STATE_DIR (default $CLAUDE_CONFIG_DIR/queue, else
+# ~/.claude/queue), QUEUE_STATE_FILE (unset; set to pin a single legacy state
+# file). State is keyed per session under state.d/ so another account's session
+# can't poison this one — see resolve-state.sh.
 set -u
 
 # shellcheck source=../../queue/scripts/resolve-state.sh
@@ -67,9 +71,7 @@ fi
 resolve_state_file "$WINDOW" used || true
 STATE_FILE="$RESOLVED_STATE_FILE"
 if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-  echo "ERROR: no usage state file yet — the queue statusline wrapper isn't capturing usage." >&2
-  echo "Fix: settings.json statusLine must point to the queue statusline-wrapper.sh; let the terminal render once." >&2
-  exit 1
+  state_die 1 "no usage state file yet — the queue statusline wrapper isn't capturing usage. Fix: settings.json statusLine must point to the queue statusline-wrapper.sh; let the terminal render once."
 fi
 
 used="$(jq -r "$used_path // empty" "$STATE_FILE" 2>/dev/null)"
@@ -80,8 +82,7 @@ captured="$(jq -r '.captured_at // 0' "$STATE_FILE" 2>/dev/null)"
 # that would let the guard run past the limit. exit 2 (data unavailable) instead.
 case "$used" in
   ''|*[!0-9.]*|*.*.*)
-    echo "ERROR: missing or non-numeric used_percentage for the $WINDOW window in state file (Pro/Max only, after first API response; each window may be independently absent)." >&2
-    exit 2 ;;
+    state_die 2 "missing or non-numeric used_percentage for the $WINDOW window in state file (Pro/Max only, after first API response; each window may be independently absent)." ;;
 esac
 # resets_at is only used for the human/RESETS_IN lines; a non-integer reads as
 # absent so we skip those rather than emit garbage or hit a date error.
@@ -99,8 +100,7 @@ age=$(( now - captured ))
 # payload is old). Treat a past resets_at (beyond PAST_GRACE_SEC) as data-unavailable
 # → exit 2, so callers retry instead of trusting a false OVER on a dead window.
 if [ -n "$resets_at" ] && [ "$resets_at" -lt $(( now - PAST_GRACE_SEC )) ]; then
-  echo "ERROR: the $WINDOW window's resets_at ($(date -r "$resets_at" '+%Y-%m-%d %H:%M %Z')) is in the past — its used_percentage describes an already-reset window (a stale render). Retry in ~5s for a fresh render." >&2
-  exit 2
+  state_die 2 "the $WINDOW window's resets_at ($(date -r "$resets_at" '+%Y-%m-%d %H:%M %Z')) is in the past — its used_percentage describes an already-reset window (a stale render). Retry in ~5s for a fresh render."
 fi
 
 # Display value rounded to 1 decimal (statusline can carry float noise like
@@ -115,6 +115,7 @@ echo "THRESHOLD=$THRESH"
 # may not be THIS account's — on a multi-account machine `fallback` can be another
 # session's number (see resolve-state.sh). Callers can treat SOURCE!=own as soft.
 echo "SOURCE=${RESOLVED_SOURCE:-unknown}"
+echo "STATE_FILE=$STATE_FILE"
 echo "CAPTURED_AGE_SEC=$age"
 if [ "$age" -gt "$STALE_SEC" ]; then echo "STALE=yes"; else echo "STALE=no"; fi
 if [ -n "$resets_at" ]; then

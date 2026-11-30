@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# resolve-state.sh — shared state-file selector, sourced by the two consumers
-# (check-usage.sh, compute-fire.sh). NOT executable on its own.
+# resolve-state.sh — shared state-dir/state-file selector, sourced by
+# check-usage.sh, compute-fire.sh and guard-marker.sh (which uses only
+# queue_state_dir). NOT executable on its own.
 #
 # Usage-window state is keyed per session: statusline-wrapper.sh writes
-# $QUEUE_STATE_DIR/state.d/<session_id>.json, so a session signed into a
-# DIFFERENT account/plan (whose payload may lack the five_hour window, or carry
+# <state dir>/state.d/<session_id>.json (see queue_state_dir), so a session
+# signed into a DIFFERENT account/plan (whose payload may lack the five_hour window, or carry
 # a different weekly percentage under the same Monday reset epoch) writes its
 # OWN file and can never poison ours. This function picks which file a consumer
 # should read.
@@ -35,7 +36,7 @@
 #   2. No own file -> the freshest state.d file (newest mtime) that carries a
 #      NUMERIC reading for the requested window. mtime == captured_at here (the
 #      wrapper stamps at write time), so `ls -t` and captured_at agree.
-#   3. Legacy shared $QUEUE_STATE_DIR/state.json, if present.
+#   3. Legacy shared <state dir>/state.json, if present.
 #
 # LOAD-BEARING ASSUMPTION: step 1 only fires when the statusline payload's
 # `.session_id` (what the wrapper keys the write on) equals this process's
@@ -49,8 +50,22 @@
 # thing per-session keying prevents for step 1. RESOLVED_SOURCE!=own is the
 # signal that this weaker guarantee is in play; callers surface it.
 #
-# Config (env): QUEUE_STATE_DIR (default ~/.claude/queue); QUEUE_STATE_FILE
-# (unset by default; set non-empty to pin a single legacy file).
+# Config (env): QUEUE_STATE_DIR (default $CLAUDE_CONFIG_DIR/queue, else
+# ~/.claude/queue); QUEUE_STATE_FILE (unset by default; set non-empty to pin a
+# single legacy file).
+
+# queue_state_dir — print the queue state directory. Precedence:
+#   QUEUE_STATE_FILE (its dirname) > QUEUE_STATE_DIR > $CLAUDE_CONFIG_DIR/queue
+#   > $HOME/.claude/queue
+# Empty values count as unset. CLAUDE_CONFIG_DIR matters because the statusline
+# wrapper runs under the same config dir as the session: falling back to
+# ~/.claude/queue there reads ANOTHER config dir's state (#352).
+# statusline-wrapper.sh and stopfailure-resume.sh inline the same default — users
+# copy those two out of the plugin, so they can't source this file.
+queue_state_dir() {
+  if [ -n "${QUEUE_STATE_FILE:-}" ]; then dirname "$QUEUE_STATE_FILE"
+  else printf '%s\n' "${QUEUE_STATE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/queue}"; fi
+}
 
 resolve_state_file() {
   local window="$1" need="${2:-used}"
@@ -64,7 +79,7 @@ resolve_state_file() {
     return 0
   fi
 
-  local dir="${QUEUE_STATE_DIR:-$HOME/.claude/queue}"
+  local dir; dir="$(queue_state_dir)"
   local sd="$dir/state.d"
 
   # 1. Own session's file is authoritative.
@@ -80,14 +95,16 @@ resolve_state_file() {
   if [ "$need" = "resets" ]; then base="resets_at"; else base="used_percentage"; fi
   if [ "$window" = "7d" ]; then upath=".seven_day.$base"; else upath=".$base"; fi
   if [ -d "$sd" ]; then
+    # Read ls line by line: the dir derives from CLAUDE_CONFIG_DIR/HOME, so it
+    # may contain spaces that a `for f in $(ls ...)` would split on.
     local f
-    for f in $(ls -t "$sd"/*.json 2>/dev/null); do
+    while IFS= read -r f; do
       if jq -e "($upath) | type == \"number\"" "$f" >/dev/null 2>&1; then
         RESOLVED_SOURCE="fallback"
         RESOLVED_STATE_FILE="$f"
         return 0
       fi
-    done
+    done < <(ls -t "$sd"/*.json 2>/dev/null)
   fi
 
   # 3. Legacy shared file.
@@ -98,4 +115,25 @@ resolve_state_file() {
   fi
 
   return 1
+}
+
+# state_die <rc> <msg> — the consumers' shared error exit. Prints the ERROR, then
+# STATE_FILE= naming the file read (or the dir searched), so a read from the
+# wrong config dir is visible at a glance (#352). When no file was found and the
+# default ~/.claude/queue holds state while this run reads elsewhere, adds a hint.
+# Call after resolve_state_file; exits the calling script.
+state_die() {
+  local rc="$1" msg="$2" dir other
+  dir="$(queue_state_dir)"
+  echo "ERROR: $msg" >&2
+  if [ -n "${RESOLVED_STATE_FILE:-}" ] && [ -f "$RESOLVED_STATE_FILE" ]; then
+    echo "STATE_FILE=$RESOLVED_STATE_FILE" >&2
+  else
+    other="$HOME/.claude/queue"
+    if [ "$other" != "$dir" ] && { [ -f "$other/state.json" ] || ls "$other"/state.d/*.json >/dev/null 2>&1; }; then
+      echo "Hint: $other has usage state but this run reads $dir. That may be another config dir's sessions, or this config dir's statusLine writing there (a wrapper copied before CLAUDE_CONFIG_DIR support, or QUEUE_STATE_FILE/QUEUE_STATE_DIR set on the statusLine command alone) — check this config dir's statusLine command." >&2
+    fi
+    echo "STATE_FILE=none (searched $dir)" >&2
+  fi
+  exit "$rc"
 }

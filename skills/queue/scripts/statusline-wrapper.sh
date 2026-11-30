@@ -15,8 +15,10 @@
 # QUEUE_STATUSLINE="bunx -y ccstatusline@latest" for ccstatusline.
 #
 # Config (env):
-#   QUEUE_STATE_DIR    directory for state (default ~/.claude/queue). State is
-#                      keyed per session under state.d/<session_id>.json so a
+#   QUEUE_STATE_DIR    directory for state (default $CLAUDE_CONFIG_DIR/queue,
+#                      else ~/.claude/queue — the readers resolve the same
+#                      default, so a non-default config dir needs no extra
+#                      wiring; #352). State is keyed per session under state.d/<session_id>.json so a
 #                      session signed into a DIFFERENT account/plan can't
 #                      overwrite this one's window data (issue #286).
 #   QUEUE_STATE_FILE   pin a single legacy state file instead of per-session
@@ -71,7 +73,9 @@ case "$session_id" in ''|*[!A-Za-z0-9._-]*) session_id="" ;; esac
 if [ -n "${QUEUE_STATE_FILE:+set}" ]; then
   STATE_FILE="$QUEUE_STATE_FILE"
 else
-  STATE_DIR="${QUEUE_STATE_DIR:-$HOME/.claude/queue}"
+  # Same default as resolve-state.sh queue_state_dir (inlined: this script is
+  # copied out of the plugin, so it cannot source a sibling file).
+  STATE_DIR="${QUEUE_STATE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/queue}"
   if [ -n "$session_id" ]; then STATE_FILE="$STATE_DIR/state.d/$session_id.json"
   else STATE_FILE="$STATE_DIR/state.json"; fi
 fi

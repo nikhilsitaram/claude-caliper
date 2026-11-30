@@ -3,40 +3,41 @@ name: usage-guard
 description: Work a task autonomously and continuously, checking usage-window consumption (the 5-hour block by default, or the 7-day/weekly cap with `--window 7d`) at each checkpoint, and stop when usage hits a threshold (default 99%) instead of getting rate-limited mid-action. Use when the user runs `/usage-guard <task>`, `/usage-guard --queue <task>`, `/usage-guard --window 7d <task>`, says "keep going until I'm almost out of usage", "grind on this until the 5-hour limit", "use up my block on this", "stop when I'm near my weekly/7-day limit", or "work until 99% then stop / then queue the rest".
 ---
 
-# /usage-guard — work until the 5-hour usage window is nearly spent
+# /usage-guard — work until the usage window is nearly spent
 
 Run a task as a continuous autonomous work session, self-checking how much of
-the current 5-hour usage window has been consumed, and stop cleanly at a
-threshold (default **99%**) — leaving 1% headroom so the stop/report (or queue)
-actions don't trip a real rate limit mid-action.
+the current usage window (5-hour by default) has been consumed, and stop cleanly
+at a threshold (default **99%**) — leaving 1% headroom so the stop/report (or
+queue) actions don't trip a real rate limit mid-action.
 
-`/usage-guard [--queue] [--at <pct>] <task>`
+`/usage-guard [--queue] [--at <pct>] [--window 5h|7d] <task>`
 
 ## Parse the invocation
 
 - `--queue` — at the threshold, don't just stop: queue the remaining work to
-  auto-resume in the next 5-hour block (see "At the threshold" below).
+  auto-resume once the window resets (see "At the threshold" below).
 - `--at <pct>` — override the threshold (e.g. `--at 95`). Default 99.
+- `--window 5h|7d` — the window to guard (default `5h`; `7d` is the weekly cap).
+  Call it **W** and pass `--window W` to every check-usage and compute-fire call
+  this run; a 7d run that queued off the 5h reset would resume still capped.
 - Everything else is the **TASK**. If no task is given, treat the current
   in-progress work / the conversation's active objective as the task; if that's
   unclear, ask what to grind on before starting.
 
 ## How usage is read
 
-`./skills/usage-guard/scripts/check-usage.sh [--window 5h|7d] [threshold]`
+`./skills/usage-guard/scripts/check-usage.sh --window W <threshold>`
 (invoke directly — executable, no `bash` prefix) reads *this session's*
-`~/.claude/queue/state.d/<session_id>.json` (so another account's session can't
-skew it), kept fresh by the queue skill's statusline wrapper. It prints `WINDOW=`, `USED_PCT=`,
-`VERDICT=` (UNDER/OVER), `SOURCE=`, `CAPTURED_AGE_SEC=`, `STALE=` (yes/no),
-`RESETS_AT_HUMAN=`, `RESETS_IN_MIN=` and exits **0 = under**, **10 = at/over**,
-**1/2 = data unavailable**.
+`state.d/<session_id>.json` under `$CLAUDE_CONFIG_DIR/queue` (else
+`~/.claude/queue`), so another account's session can't skew it, kept fresh by
+the queue skill's statusline wrapper. It prints `WINDOW=`, `USED_PCT=`,
+`VERDICT=` (UNDER/OVER), `SOURCE=`, `STATE_FILE=`, `CAPTURED_AGE_SEC=`, `STALE=`
+(yes/no), `RESETS_AT_HUMAN=`, `RESETS_IN_MIN=` and exits **0 = under**,
+**10 = at/over**, **1/2 = data unavailable**.
 
-- `--window` selects the rolling window (default `5h`). Pass `--window 7d` to guard
-  the **weekly** cap instead — e.g. "stop when I'm near my 7-day limit". The work
-  loop is otherwise identical; just thread the same `--window` value through every
-  check this run so cadence and the threshold branch track one window.
 - This depends on the **queue skill's statusline wrapper** being wired in. If
-  check-usage exits 1/2, relay its stderr and stop — usage can't be read. Two
+  check-usage exits 1/2, relay its stderr (it names the state file it read) and
+  stop — usage can't be read. Two
   transient exit-2 cases warrant one re-run after ~5s before stopping (only stop
   if it repeats): a *past `resets_at`* (a stale render), and right after a window
   reset (a fresh reset reads null until the first post-reset render lands — if it
@@ -109,17 +110,18 @@ remains). Then:
    - (iv) **environment** — working directory, git branch/worktree, and key file
      paths / IDs / URLs needed to resume;
    - (v) **decisions & constraints** already settled this run.
-2. Get the fire time: `./skills/queue/scripts/compute-fire.sh`
-   (reset mode — fires ~90s after the window resets). Relay stderr and stop if
+2. Get the fire time: `./skills/queue/scripts/compute-fire.sh --window W`
+   (reset mode — fires ~90s after window W resets). Relay stderr and stop if
    it errors; if it prints `STALE=yes`, refresh the statusline first.
 3. `CronCreate` with: `cron` = its `CRON` value, `recurring: false`,
    **`durable: true`** (a multi-block chain almost always outlives this terminal,
    so persist it — unlike a plain `/queue`, which defaults session-only), and
-   `prompt`:
-   > Your queued usage-guarded work is due — the 5-hour window has reset. First
+   `prompt` (carry this run's `--window`/`--at` flags into the re-invocation):
+   > Your queued usage-guarded work is due — the <W> usage window has reset. First
    > `cd` to the working directory named below. Then resume by invoking
-   > `/usage-guard --queue` on the following remaining work, so it keeps guarding
-   > usage and re-queues anything still open at the next threshold:
+   > `/usage-guard --queue --window <W> [--at <pct>]` on the following remaining
+   > work, so it keeps guarding usage and re-queues anything still open at the
+   > next threshold:
    >
    > <CONTINUATION PAYLOAD>
 4. **Clear the backstop marker** — the work is durably queued now, so the
@@ -140,17 +142,19 @@ for the overshoot case (one oversized action trips a real rate limit before the
 next check). An opt-in `StopFailure` hook (matcher `rate_limit`) records — it does
 NOT auto-resume — so an interrupted `--queue` run isn't silently lost.
 
-- **At `--queue` run start**, write the marker once with the original task + the
-  environment needed to resume (working dir, branch/worktree, key paths/IDs):
+- **At `--queue` run start**, write the marker once with the original task, this
+  run's `--window`/`--at` flags, and the environment needed to resume (working
+  dir, branch/worktree, key paths/IDs):
   `printf '%s' "<task + env>" | ./skills/usage-guard/scripts/guard-marker.sh set`
 - **Clear it** the moment the run ends — task completion, a clean stop, or right
   after the CronCreate above (steps 4/6): `guard-marker.sh clear`.
 
-If a rate limit hits while the marker is live, the hook copies it to
-`~/.claude/queue/pending-resume.json` (a breadcrumb). **At the start of any
-`/usage-guard` run, check for that file; if present, fold its task/env into this
-run and delete it** so it isn't picked up twice. The hook is opt-in (a plugin
-can't edit settings.json) — wiring + caveats in the README.
+If a rate limit hits while the marker is live, the hook copies it to a breadcrumb
+whose path `./skills/usage-guard/scripts/guard-marker.sh pending` prints. **At
+the start of any `/usage-guard` run, check for that file; if present, fold its
+task/flags/env into this run and delete it** so it isn't picked up twice. If
+`set` warns about a stale hook copy, relay it. The hook is opt-in (a plugin can't
+edit settings.json) — wiring + caveats in the README.
 
 ## Caveats (state these when stopping)
 

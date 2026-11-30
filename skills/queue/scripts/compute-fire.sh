@@ -23,9 +23,10 @@
 #                        target bumps to the next whole minute (cron is
 #                        minute-granular).
 #
-# Config (env): QUEUE_STATE_DIR (default ~/.claude/queue), QUEUE_STATE_FILE (unset;
-# set to pin a single legacy state file). State is keyed per session under
-# state.d/ so another account's session can't poison this one — see resolve-state.sh.
+# Config (env): QUEUE_STATE_DIR (default $CLAUDE_CONFIG_DIR/queue, else
+# ~/.claude/queue), QUEUE_STATE_FILE (unset; set to pin a single legacy state
+# file). State is keyed per session under state.d/ so another account's session
+# can't poison this one — see resolve-state.sh.
 # Prints KEY=VALUE lines on success; non-zero exit + stderr message on failure.
 set -u
 
@@ -68,9 +69,7 @@ if [ "$mode" = "reset" ]; then
   resolve_state_file "$WINDOW" resets || true
   STATE_FILE="$RESOLVED_STATE_FILE"
   if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-    echo "ERROR: no usage state file yet — the statusline hasn't captured a reset time." >&2
-    echo "Fix: keep this terminal focused ~10-15s so the statusline renders once, then retry." >&2
-    exit 1
+    state_die 1 "no usage state file yet — the statusline hasn't captured a reset time. Fix: keep this terminal focused ~10-15s so the statusline renders once, then retry."
   fi
   # Must be a bare integer epoch: it feeds `fire=$(( resets_at + 90 ))` below, so
   # a non-numeric value (corrupt/hand-edited file) would otherwise reach
@@ -84,8 +83,7 @@ if [ "$mode" = "reset" ]; then
   fi
   case "$resets_at" in
     ''|*[!0-9]*)
-      echo "ERROR: state file has no valid resets_at for the $WINDOW window (rate_limits is Pro/Max-only, and appears after the first API response; each window may be independently absent)." >&2
-      exit 2 ;;
+      state_die 2 "state file has no valid resets_at for the $WINDOW window (rate_limits is Pro/Max-only, and appears after the first API response; each window may be independently absent)." ;;
   esac
   # A resets_at well in the past (beyond PAST_GRACE_SEC) isn't a just-reset window
   # — it's a stale render (this session's idle terminal, or a fallback file).
@@ -93,8 +91,7 @@ if [ "$mode" = "reset" ]; then
   # now") so the caller retries for fresh data instead of being told a dead
   # window's stamp means it can act immediately.
   if [ "$resets_at" -lt $(( now - PAST_GRACE_SEC )) ]; then
-    echo "ERROR: the $WINDOW window's resets_at ($(date -r "$resets_at" '+%Y-%m-%d %H:%M:%S %Z')) is far in the past — the state file holds a stale render, not a fresh reset time. Focus this terminal ~10-15s to re-render, then retry." >&2
-    exit 2
+    state_die 2 "the $WINDOW window's resets_at ($(date -r "$resets_at" '+%Y-%m-%d %H:%M:%S %Z')) is far in the past — the state file holds a stale render, not a fresh reset time. Focus this terminal ~10-15s to re-render, then retry."
   fi
   # Staleness from captured_at; default 0 so a missing/non-numeric value reads as
   # very stale (not falsely fresh).
