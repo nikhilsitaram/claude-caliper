@@ -131,7 +131,7 @@ state_die() {
   else
     other="$HOME/.claude/queue"
     if [ "$other" != "$dir" ] && { [ -f "$other/state.json" ] || ls "$other"/state.d/*.json >/dev/null 2>&1; }; then
-      echo "Hint: $other has usage state but this run reads $dir. That may be another config dir's sessions, or this config dir's statusLine writing there (a wrapper copied before 3.0.5, or QUEUE_STATE_FILE/QUEUE_STATE_DIR set on the statusLine command alone) — check this config dir's statusLine command." >&2
+      echo "Hint: $other has usage state but this run reads $dir. That may be another config dir's sessions, or this config dir's statusLine writing there (a wrapper copied before CLAUDE_CONFIG_DIR support, or QUEUE_STATE_FILE/QUEUE_STATE_DIR set on the statusLine command alone) — check this config dir's statusLine command." >&2
     fi
     echo "STATE_FILE=none (searched $dir)" >&2
   fi

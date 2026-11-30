@@ -153,10 +153,27 @@ matrix_case() {
   assert "[$label] guard-marker writes under $want" '[[ -f "$want/active-guard.json" ]]'
   STDIN='{}' EXTRA_ENV="$extra" run "$cfg" "$STOPFAIL_SH"
   assert "[$label] stopfailure hook writes under $want" '[[ -f "$want/pending-resume.json" ]]'
+  # The skill finds the breadcrumb via `guard-marker.sh pending` (shared
+  # resolver); it must name exactly where the hook's inlined copy wrote.
+  EXTRA_ENV="$extra" run "$cfg" "$MARKER_SH" pending
+  assert "[$label] guard-marker pending names the hook's breadcrumb" '[[ "$STDOUT" == "$want/pending-resume.json" && -f "$STDOUT" ]]'
 }
 matrix_case "config dir unset" - "" "$DEFAULT_Q"
 matrix_case "config dir empty" "" "" "$DEFAULT_Q"
 matrix_case "QUEUE_STATE_DIR beats config dir" "$CFG" "QUEUE_STATE_DIR=$ROOT/explicit" "$ROOT/explicit"
+
+
+# --- guard-marker set warns about a hook copy that predates config-dir support ---
+reset_dirs
+mkdir -p "$DEFAULT_Q"
+printf '#!/usr/bin/env bash\nSTATE_DIR="${QUEUE_STATE_DIR:-$HOME/.claude/queue}"\n' > "$DEFAULT_Q/stopfailure-resume.sh"
+STDIN="T" run "$CFG" "$MARKER_SH" set
+assert "stale hook copy + config dir -> set warns (still exit 0)" '[[ $RC -eq 0 && "$STDERR" == *"WARNING: $DEFAULT_Q/stopfailure-resume.sh"* ]]'
+STDIN="T" run - "$MARKER_SH" set
+assert "stale hook copy but default dir in use -> no warning"   '[[ $RC -eq 0 && -z "$STDERR" ]]'
+cp "$STOPFAIL_SH" "$DEFAULT_Q/stopfailure-resume.sh"
+STDIN="T" run "$CFG" "$MARKER_SH" set
+assert "current hook copy -> no warning"                         '[[ $RC -eq 0 && -z "$STDERR" ]]'
 
 echo "----"
 echo "config-dir: $pass passed, $fail failed"

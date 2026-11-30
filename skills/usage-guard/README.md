@@ -78,7 +78,7 @@ just the marker (original task + env) plus when the limit hit.
 
 - `SKILL.md` — model-facing instructions (work loop, threshold branches, `--queue` chaining, backstop marker).
 - `scripts/check-usage.sh` — reads usage state, float-safe threshold compare, staleness signal.
-- `scripts/guard-marker.sh` — set/clear the active-`--queue`-run marker the backstop keys on.
+- `scripts/guard-marker.sh` — set/clear the active-`--queue`-run marker the backstop keys on; `pending` prints the breadcrumb path.
 - `scripts/stopfailure-resume.sh` — opt-in `StopFailure`/`rate_limit` hook; records an interrupted-run breadcrumb.
 
 Tests: `tests/usage-guard/caliper-test_check_usage.sh`, `tests/usage-guard/caliper-test_stopfailure.sh`.
