@@ -127,6 +127,36 @@ assert "exit-1 hint names the other dir with state" '[[ "$STDERR" == *"$DEFAULT_
 reset_dirs
 run "$CFG" "$CHECK_USAGE"
 assert "no state anywhere -> exit 1 without the mismatch hint" '[[ $RC -eq 1 && "$STDERR" != *"$DEFAULT_Q"* ]]'
+# The hint also fires when the default dir holds only per-session files.
+reset_dirs
+mkdir -p "$DEFAULT_Q/state.d"; printf '{}' > "$DEFAULT_Q/state.d/sess-y.json"
+run "$CFG" "$CHECK_USAGE"
+assert "hint fires on a state.d-only default dir" '[[ $RC -eq 1 && "$STDERR" == *"Hint: $DEFAULT_Q"* ]]'
+# compute-fire shares the diagnostics (state_die in resolve-state.sh).
+run "$CFG" "$COMPUTE_FIRE"
+assert "compute-fire exit 1 names the searched dir and the hint" '[[ $RC -eq 1 && "$STDERR" == *"STATE_FILE=none (searched $CFG_Q)"* && "$STDERR" == *"Hint: $DEFAULT_Q"* ]]'
+reset_dirs
+mkdir -p "$CFG_Q"; printf '{"resets_at":null,"used_percentage":null,"captured_at":%s}\n' "$now" > "$CFG_Q/state.json"
+run "$CFG" "$COMPUTE_FIRE"
+assert "compute-fire exit 2 names the state file read" '[[ $RC -eq 2 && "$STDERR" == *"STATE_FILE=$CFG_Q/state.json"* ]]'
+
+# --- Precedence matrix over the inlined copies (wrapper, stopfailure hook) and
+# guard-marker: each must land in the dir queue_state_dir would pick. ---
+# case: <label> <cfg arg> <EXTRA_ENV> <expected dir>
+matrix_case() {
+  local label="$1" cfg="$2" extra="$3" want="$4"
+  reset_dirs; rm -rf "$ROOT/explicit"
+  STDIN="{\"session_id\":\"sess-x\",\"rate_limits\":{\"five_hour\":{\"resets_at\":$F5,\"used_percentage\":5}}}" \
+    EXTRA_ENV="$extra" run "$cfg" "$WRAPPER"
+  assert "[$label] wrapper writes under $want" '[[ -f "$want/state.d/sess-x.json" ]]'
+  STDIN="T" EXTRA_ENV="$extra" run "$cfg" "$MARKER_SH" set
+  assert "[$label] guard-marker writes under $want" '[[ -f "$want/active-guard.json" ]]'
+  STDIN='{}' EXTRA_ENV="$extra" run "$cfg" "$STOPFAIL_SH"
+  assert "[$label] stopfailure hook writes under $want" '[[ -f "$want/pending-resume.json" ]]'
+}
+matrix_case "config dir unset" - "" "$DEFAULT_Q"
+matrix_case "config dir empty" "" "" "$DEFAULT_Q"
+matrix_case "QUEUE_STATE_DIR beats config dir" "$CFG" "QUEUE_STATE_DIR=$ROOT/explicit" "$ROOT/explicit"
 
 echo "----"
 echo "config-dir: $pass passed, $fail failed"

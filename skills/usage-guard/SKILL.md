@@ -142,16 +142,17 @@ for the overshoot case (one oversized action trips a real rate limit before the
 next check). An opt-in `StopFailure` hook (matcher `rate_limit`) records — it does
 NOT auto-resume — so an interrupted `--queue` run isn't silently lost.
 
-- **At `--queue` run start**, write the marker once with the original task + the
-  environment needed to resume (working dir, branch/worktree, key paths/IDs):
+- **At `--queue` run start**, write the marker once with the original task, this
+  run's `--window`/`--at` flags, and the environment needed to resume (working
+  dir, branch/worktree, key paths/IDs):
   `printf '%s' "<task + env>" | ./skills/usage-guard/scripts/guard-marker.sh set`
 - **Clear it** the moment the run ends — task completion, a clean stop, or right
   after the CronCreate above (steps 4/6): `guard-marker.sh clear`.
 
 If a rate limit hits while the marker is live, the hook copies it to
 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/queue/pending-resume.json` (a breadcrumb). **At the start of any
-`/usage-guard` run, check for that file; if present, fold its task/env into this
-run and delete it** so it isn't picked up twice. The hook is opt-in (a plugin
+`/usage-guard` run, check for that file; if present, fold its task/flags/env
+into this run and delete it** so it isn't picked up twice. The hook is opt-in (a plugin
 can't edit settings.json) — wiring + caveats in the README.
 
 ## Caveats (state these when stopping)

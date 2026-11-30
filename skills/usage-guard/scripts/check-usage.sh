@@ -70,22 +70,8 @@ fi
 # Called directly (not in $(...)) so RESOLVED_SOURCE survives — see resolve-state.sh.
 resolve_state_file "$WINDOW" used || true
 STATE_FILE="$RESOLVED_STATE_FILE"
-# die <rc> <msg>: every error names the file it read (or the dir it searched).
-die() {
-  echo "ERROR: $2" >&2
-  echo "STATE_FILE=${STATE_FILE:-none (searched $(queue_state_dir))}" >&2
-  exit "$1"
-}
 if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-  # Usually the tap isn't wired. But if the default ~/.claude/queue holds state
-  # while we read elsewhere, the wrapper is most likely writing there: a copied
-  # wrapper from before #352 (it ignored CLAUDE_CONFIG_DIR), or a
-  # QUEUE_STATE_FILE/QUEUE_STATE_DIR set on the statusLine command only.
-  other="$HOME/.claude/queue"
-  if [ "$other" != "$(queue_state_dir)" ] && { [ -f "$other/state.json" ] || ls "$other"/state.d/*.json >/dev/null 2>&1; }; then
-    echo "Hint: $other has usage state but this run reads $(queue_state_dir). Copy statusline-wrapper.sh from the plugin again (older copies ignore CLAUDE_CONFIG_DIR), and don't set QUEUE_STATE_FILE/QUEUE_STATE_DIR on the statusLine command alone." >&2
-  fi
-  die 1 "no usage state file yet — the queue statusline wrapper isn't capturing usage. Fix: settings.json statusLine must point to the queue statusline-wrapper.sh; let the terminal render once."
+  state_die 1 "no usage state file yet — the queue statusline wrapper isn't capturing usage. Fix: settings.json statusLine must point to the queue statusline-wrapper.sh; let the terminal render once."
 fi
 
 used="$(jq -r "$used_path // empty" "$STATE_FILE" 2>/dev/null)"
@@ -96,7 +82,7 @@ captured="$(jq -r '.captured_at // 0' "$STATE_FILE" 2>/dev/null)"
 # that would let the guard run past the limit. exit 2 (data unavailable) instead.
 case "$used" in
   ''|*[!0-9.]*|*.*.*)
-    die 2 "missing or non-numeric used_percentage for the $WINDOW window in state file (Pro/Max only, after first API response; each window may be independently absent)." ;;
+    state_die 2 "missing or non-numeric used_percentage for the $WINDOW window in state file (Pro/Max only, after first API response; each window may be independently absent)." ;;
 esac
 # resets_at is only used for the human/RESETS_IN lines; a non-integer reads as
 # absent so we skip those rather than emit garbage or hit a date error.
@@ -114,7 +100,7 @@ age=$(( now - captured ))
 # payload is old). Treat a past resets_at (beyond PAST_GRACE_SEC) as data-unavailable
 # → exit 2, so callers retry instead of trusting a false OVER on a dead window.
 if [ -n "$resets_at" ] && [ "$resets_at" -lt $(( now - PAST_GRACE_SEC )) ]; then
-  die 2 "the $WINDOW window's resets_at ($(date -r "$resets_at" '+%Y-%m-%d %H:%M %Z')) is in the past — its used_percentage describes an already-reset window (a stale render). Retry in ~5s for a fresh render." 
+  state_die 2 "the $WINDOW window's resets_at ($(date -r "$resets_at" '+%Y-%m-%d %H:%M %Z')) is in the past — its used_percentage describes an already-reset window (a stale render). Retry in ~5s for a fresh render."
 fi
 
 # Display value rounded to 1 decimal (statusline can carry float noise like

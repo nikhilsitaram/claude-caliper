@@ -9,8 +9,8 @@ instead of getting rate-limited mid-action.
 ```
 
 - **Default:** at the threshold, stop and report what's done + what's still open.
-- **`--queue`:** at the threshold, queue the remaining work to auto-resume in the
-  next 5-hour block. The continuation re-invokes `/usage-guard --queue`, so a task
+- **`--queue`:** at the threshold, queue the remaining work to auto-resume once the
+  guarded window resets. The continuation re-invokes `/usage-guard --queue`, so a task
   bigger than one block chains block-to-block until the open list is empty.
 - **`--at <pct>`:** override the threshold.
 - **`--window 7d`:** guard the weekly cap instead of the 5-hour block (a `--queue`

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # resolve-state.sh — shared state-dir/state-file selector, sourced by
-# check-usage.sh, compute-fire.sh and guard-marker.sh. NOT executable on its own.
+# check-usage.sh, compute-fire.sh and guard-marker.sh (which uses only
+# queue_state_dir). NOT executable on its own.
 #
 # Usage-window state is keyed per session: statusline-wrapper.sh writes
 # <state dir>/state.d/<session_id>.json (see queue_state_dir), so a session
@@ -114,4 +115,25 @@ resolve_state_file() {
   fi
 
   return 1
+}
+
+# state_die <rc> <msg> — the consumers' shared error exit. Prints the ERROR, then
+# STATE_FILE= naming the file read (or the dir searched), so a read from the
+# wrong config dir is visible at a glance (#352). When no file was found and the
+# default ~/.claude/queue holds state while this run reads elsewhere, adds a hint.
+# Call after resolve_state_file; exits the calling script.
+state_die() {
+  local rc="$1" msg="$2" dir other
+  dir="$(queue_state_dir)"
+  echo "ERROR: $msg" >&2
+  if [ -n "${RESOLVED_STATE_FILE:-}" ] && [ -f "$RESOLVED_STATE_FILE" ]; then
+    echo "STATE_FILE=$RESOLVED_STATE_FILE" >&2
+  else
+    other="$HOME/.claude/queue"
+    if [ "$other" != "$dir" ] && { [ -f "$other/state.json" ] || ls "$other"/state.d/*.json >/dev/null 2>&1; }; then
+      echo "Hint: $other has usage state but this run reads $dir. That may be another config dir's sessions, or this config dir's statusLine writing there (a wrapper copied before 3.0.5, or QUEUE_STATE_FILE/QUEUE_STATE_DIR set on the statusLine command alone) — check this config dir's statusLine command." >&2
+    fi
+    echo "STATE_FILE=none (searched $dir)" >&2
+  fi
+  exit "$rc"
 }
