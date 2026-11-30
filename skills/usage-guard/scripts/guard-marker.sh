@@ -4,23 +4,22 @@
 # The marker (active-guard.json, beside the queue state file) is the single gate
 # the StopFailure backstop keys on: a rate-limit hook does work ONLY while this
 # marker is present, and no-ops otherwise. A `/usage-guard --queue` run writes it
-# at start and refreshes it after each ledger update (so the backstop always has
-# the latest continuation payload), and clears it the moment the run stops, the
-# task completes, or it queues its own continuation at the threshold — i.e. once
-# there is nothing left for the backstop to rescue.
+# once at start (original task + environment) and clears it the moment the run
+# stops, the task completes, or it queues its own continuation at the threshold
+# — i.e. once there is nothing left for the backstop to rescue.
 #
 #   set     reads the CONTINUATION PAYLOAD on stdin; writes {updated_at, cwd,
 #           payload} atomically.
 #   clear   removes the marker (idempotent — fine if already gone).
 #
-# Config (env): the marker lives beside the usage state, so resolve the SAME
-# directory the wrapper/consumers use — a non-empty QUEUE_STATE_FILE pins the
-# state (they ignore QUEUE_STATE_DIR then), so its dirname wins; otherwise
-# QUEUE_STATE_DIR (default ~/.claude/queue).
+# Config (env): the marker lives beside the usage state, in the directory
+# resolve-state.sh's queue_state_dir picks (QUEUE_STATE_FILE's dirname >
+# QUEUE_STATE_DIR > $CLAUDE_CONFIG_DIR/queue > ~/.claude/queue).
 set -u
 
-if [ -n "${QUEUE_STATE_FILE:-}" ]; then STATE_DIR="$(dirname "$QUEUE_STATE_FILE")"
-else STATE_DIR="${QUEUE_STATE_DIR:-$HOME/.claude/queue}"; fi
+# shellcheck source=../../queue/scripts/resolve-state.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../../queue/scripts" && pwd)/resolve-state.sh"
+STATE_DIR="$(queue_state_dir)"
 MARKER="$STATE_DIR/active-guard.json"
 
 case "${1:-}" in

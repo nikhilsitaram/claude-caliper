@@ -23,9 +23,10 @@
 #                        target bumps to the next whole minute (cron is
 #                        minute-granular).
 #
-# Config (env): QUEUE_STATE_DIR (default ~/.claude/queue), QUEUE_STATE_FILE (unset;
-# set to pin a single legacy state file). State is keyed per session under
-# state.d/ so another account's session can't poison this one — see resolve-state.sh.
+# Config (env): QUEUE_STATE_DIR (default $CLAUDE_CONFIG_DIR/queue, else
+# ~/.claude/queue), QUEUE_STATE_FILE (unset; set to pin a single legacy state
+# file). State is keyed per session under state.d/ so another account's session
+# can't poison this one — see resolve-state.sh.
 # Prints KEY=VALUE lines on success; non-zero exit + stderr message on failure.
 set -u
 
