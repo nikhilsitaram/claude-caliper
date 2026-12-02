@@ -333,6 +333,28 @@ finish "$fix" a2 && rc=0 || rc=$?
 check_eq "t14: a2 finishes" "0" "$rc"
 check_eq "t14: a2's unedited copy didn't replace the edit" "edited by a1" "$(cat "$phase/$MEM/s.md")"
 
+# Test 15: agent y's index is untracked in main (a new agent), so seed held
+# it in the phase worktree and both tasks. Each task indexes its own note
+# there; finishing both, the phase worktree's index keeps both pointers,
+# whichever finishes first.
+fix="$(new_fixture t15 tracked union)"
+Y=".claude/agent-memory/agent-y"
+mkdir -p "$fix/$Y"
+printf '# Y\n' > "$fix/$Y/MEMORY.md"
+phase="$fix/.claude/worktrees/phase-a"
+"$SEED" "$phase"
+for id in a1 a2; do
+  task "$fix" "$id" "n$id"
+  echo "y$id" > "$phase/.claude/worktrees/$id/$Y/y$id.md"
+  echo "- [y$id](y$id.md)" >> "$phase/.claude/worktrees/$id/$Y/MEMORY.md"
+done
+finish "$fix" a2 && rc=0 || rc=$?
+check_eq "t15: a2 finishes" "0" "$rc"
+finish "$fix" a1 && rc=0 || rc=$?
+check_eq "t15: a1 finishes" "0" "$rc"
+check_eq "t15: held index keeps both pointers" "1 1" "$(grep -cxF -- '- [ya1](ya1.md)' "$phase/$Y/MEMORY.md") $(grep -cxF -- '- [ya2](ya2.md)' "$phase/$Y/MEMORY.md")"
+check_eq "t15: held index stays untracked" "" "$(git -C "$phase" ls-files -- "$Y/MEMORY.md")"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

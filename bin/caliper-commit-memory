@@ -23,11 +23,13 @@ set -euo pipefail
 #     would otherwise see them only after the merges reach it. A failed or
 #     skipped sync commits nothing.
 #   - Tracked memory changes are committed, and so are new notes. With a
-#     target, a path the target holds untracked is left out: seed copied main's untracked notes into
-#     both worktrees, and committing one would make the merge abort ("untracked
-#     working tree files would be overwritten"). The target's copy ships with
-#     its own PR instead; where the task's copy is newer (an edit), it
-#     replaces the target's, so that PR carries the edit, not a stale copy.
+#     target, a path the target holds untracked is left out: seed copied
+#     main's untracked notes into both worktrees, and committing one would
+#     make the merge abort ("untracked working tree files would be
+#     overwritten"). The target's copy ships with its own PR instead. Where
+#     the task's copy is newer (an edit), it replaces the target's, so that
+#     PR carries the edit, not a stale copy; a held MEMORY.md index gets this
+#     worktree's new lines appended instead.
 #   - Only paths under .claude/agent-memory go in the commit; anything else
 #     left in the worktree, staged or not, stays as it was.
 #
@@ -45,13 +47,13 @@ usage() {
 
 # worktree_root <path>: print the path's resolved worktree root, or fail if
 # the path isn't one (a stray directory inside a worktree resolves to the
-# worktree containing it). Own line for TOP so set -e stops on a non-repo.
+# worktree containing it). set -e is off inside $(), so failures return.
 # This and the main-checkout refusal below mirror clear-worktree-scratch's
 # guards: change both together.
 worktree_root() {
   [[ -d "$1" ]] || { echo "ERROR: worktree path does not exist: $1" >&2; return 1; }
   local top root
-  top="$(git -C "$1" rev-parse --show-toplevel)"
+  top="$(git -C "$1" rev-parse --show-toplevel)" || return 1
   root="$(cd "$top" && pwd -P)"
   if [[ "$(cd "$1" && pwd -P)" != "$root" ]]; then
     echo "ERROR: not a worktree root: $1" >&2
@@ -88,6 +90,18 @@ held=""
 git -C "$WORKTREE" add -u -- "$MEMDIR"
 while IFS= read -r -d '' rel; do
   if [[ -n "$held" ]] && grep -qxF -- "$rel" <<<"$held"; then
+    if [[ "$(basename "$rel")" == "MEMORY.md" ]]; then
+      # An index is a set of pointer lines, and sibling tasks each add their
+      # own: union them in (as sync-agent-memory does) so no task's pointer
+      # is replaced by another's copy.
+      new_lines="$(awk 'FILENAME == ARGV[1] { seen[$0]=1; next } $0 ~ /[^[:space:]]/ && !seen[$0]++' "$TARGET/$rel" "$WORKTREE/$rel")"
+      if [[ -n "$new_lines" ]]; then
+        [[ -n "$(tail -c1 "$TARGET/$rel")" ]] && printf '\n' >> "$TARGET/$rel"
+        printf '%s\n' "$new_lines" >> "$TARGET/$rel"
+        echo "UPDATED untracked $TARGET/$rel with this worktree's index lines"
+      fi
+      continue
+    fi
     # Newer, not merely different: seed's cp -p keeps the original mtime, so
     # a sibling task's unedited copy never replaces an edit already copied.
     if [[ "$WORKTREE/$rel" -nt "$TARGET/$rel" ]] && ! cmp -s "$WORKTREE/$rel" "$TARGET/$rel"; then
