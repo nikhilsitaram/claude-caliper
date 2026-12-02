@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# caliper-commit-memory <worktree-path> <commit-subject> [<target-worktree>]
+#
+# In a repo that git-tracks .claude/agent-memory (`git ls-files` lists files),
+# commit the worktree's agent memory onto its branch, so the notes ship with
+# its merge and a bare (no --force) `git worktree remove` succeeds (issue
+# #355). A repo that doesn't track its memory is left untouched. orchestrate
+# runs it:
+#   - on a task worktree before merging it into <target-worktree>, the phase
+#     (or feature) worktree: implementers commit their code without staging
+#     memory, and they often write notes after their last commit, so it isn't
+#     left to them.
+#   - on a phase worktree before Catch Up rebases it, with no target: seed
+#     copied main's untracked notes into every phase worktree, and once a
+#     sibling's PR commits one, the rebase's checkout aborts on the untracked
+#     copy. Committed first (as pr-create would before its own rebase), an
+#     identical copy rebases cleanly.
+#
+#   - The worktree's memory is synced back to $MAIN_ROOT first: once committed,
+#     sync-agent-memory skips those files as unchanged against HEAD, so main
+#     would otherwise see them only after the merges reach it. A failed or
+#     skipped sync commits nothing.
+#   - Tracked memory changes are committed, and so are new notes. With a
+#     target, a path the target holds untracked is left out: seed copied
+#     main's untracked notes into both worktrees, and committing one would
+#     make the merge abort ("untracked working tree files would be
+#     overwritten"). The target's copy ships with its own PR instead. Where
+#     the task's copy is newer (an edit), it replaces the target's (saved
+#     first under the target's git dir), so that PR carries the edit, not a
+#     stale copy; a held MEMORY.md index gets this worktree's new lines
+#     appended instead. A target copy identical to a note the branch already
+#     carries is removed, so the merge can bring it back tracked.
+#   - Only paths under .claude/agent-memory go in the commit; anything else
+#     left in the worktree, staged or not, stays as it was.
+#
+# Refuses the main checkout as <worktree-path>, the worktree as its own
+# target, and a path that isn't a worktree root.
+#
+# Exit: 0 committed, or nothing to commit; non-zero otherwise.
+
+usage() {
+  echo "Usage: caliper-commit-memory <worktree-path> <commit-subject> [<target-worktree>]" >&2
+  exit 1
+}
+
+[[ ($# -eq 2 || $# -eq 3) && -n "$2" ]] || usage
+
+# worktree_root <path>: print the path's resolved worktree root, or fail if
+# the path isn't one (a stray directory inside a worktree resolves to the
+# worktree containing it). set -e is off inside $(), so failures return.
+# This and the main-checkout refusal below mirror clear-worktree-scratch's
+# guards: change both together.
+worktree_root() {
+  [[ -d "$1" ]] || { echo "ERROR: worktree path does not exist: $1" >&2; return 1; }
+  local top root
+  top="$(git -C "$1" rev-parse --show-toplevel)" || return 1
+  root="$(cd "$top" && pwd -P)"
+  if [[ "$(cd "$1" && pwd -P)" != "$root" ]]; then
+    echo "ERROR: not a worktree root: $1" >&2
+    return 1
+  fi
+  echo "$root"
+}
+
+WORKTREE="$(worktree_root "$1")"
+SUBJECT="$2"
+TARGET=""
+[[ $# -eq 3 ]] && TARGET="$(worktree_root "$3")"
+{ read -r GIT_DIR; read -r COMMON_DIR; } < <(git -C "$WORKTREE" rev-parse --path-format=absolute --git-dir --git-common-dir)
+if [[ "$GIT_DIR" == "$COMMON_DIR" ]]; then
+  echo "ERROR: refusing to commit memory in the main checkout: $WORKTREE" >&2
+  exit 1
+fi
+[[ "$WORKTREE" != "$TARGET" ]] || { echo "ERROR: the target is the worktree itself: $TARGET" >&2; exit 1; }
+
+# Note names are file names: never read them as glob pathspecs.
+export GIT_LITERAL_PATHSPECS=1
+MEMDIR=".claude/agent-memory"
+[[ -n "$(git -C "$WORKTREE" ls-files -- "$MEMDIR")" ]] || exit 0
+
+"$(dirname "$0")/sync-agent-memory" "$WORKTREE" || {
+  echo "ERROR: sync-agent-memory failed; nothing committed in $WORKTREE" >&2
+  exit 1
+}
+
+# NUL-delimited lists turned into lines: plain output quotes non-ASCII names
+# ("caf\303\251.md"), which grep -qxF would never match.
+held=""
+[[ -n "$TARGET" ]] && held="$(git -C "$TARGET" ls-files -z -o --exclude-standard -- "$MEMDIR" | tr '\0' '\n')"
+git -C "$WORKTREE" add -u -- "$MEMDIR"
+while IFS= read -r -d '' rel; do
+  if [[ -n "$held" ]] && grep -qxF -- "$rel" <<<"$held"; then
+    if [[ "$(basename "$rel")" == "MEMORY.md" ]]; then
+      # An index is a set of pointer lines, and sibling tasks each add their
+      # own: union them in (as sync-agent-memory does) so no task's pointer
+      # is replaced by another's copy.
+      new_lines="$(awk 'FILENAME == ARGV[1] { seen[$0]=1; next } $0 ~ /[^[:space:]]/ && !seen[$0]++' "$TARGET/$rel" "$WORKTREE/$rel")"
+      if [[ -n "$new_lines" ]]; then
+        [[ -n "$(tail -c1 "$TARGET/$rel")" ]] && printf '\n' >> "$TARGET/$rel"
+        printf '%s\n' "$new_lines" >> "$TARGET/$rel"
+        echo "UPDATED untracked $TARGET/$rel with this worktree's index lines"
+      fi
+      continue
+    fi
+    # Newer, not merely different: seed's cp -p keeps the original mtime, so
+    # a sibling task's unedited copy never replaces an edit already copied.
+    # The replaced copy is saved first: an agent working in the target may
+    # have edited it, and the sync above may have overwritten main's copy.
+    if [[ "$WORKTREE/$rel" -nt "$TARGET/$rel" ]] && ! cmp -s "$WORKTREE/$rel" "$TARGET/$rel"; then
+      bak="$(git -C "$TARGET" rev-parse --absolute-git-dir)/caliper-commit-memory/$rel"
+      mkdir -p "$(dirname "$bak")"
+      cp -p "$TARGET/$rel" "$bak"
+      cp -p "$WORKTREE/$rel" "$TARGET/$rel"
+      echo "UPDATED untracked $TARGET/$rel with this worktree's copy (the previous copy is saved at $bak)"
+    fi
+    continue
+  fi
+  git -C "$WORKTREE" add -- "$rel"
+done < <(git -C "$WORKTREE" ls-files -z -o --exclude-standard -- "$MEMDIR")
+
+committed=0
+if ! git -C "$WORKTREE" diff --cached --quiet -- "$MEMDIR"; then
+  # The pathspec limits the commit to memory, leaving anything else staged.
+  git -C "$WORKTREE" commit -q -m "$SUBJECT" -- "$MEMDIR"
+  committed=1
+  echo "COMMITTED agent memory in $WORKTREE:"
+  git -C "$WORKTREE" show --name-only --format= HEAD | sed 's/^/  /'
+fi
+
+# The branch may already carry a note the target holds untracked: committed
+# by an earlier run of this script before a stopped run re-seeded the target,
+# or by the implementer itself. The merge would refuse the untracked copy, so
+# an identical one is removed (the merge brings it back tracked); a differing
+# one is left, and named, for the caller to surface when the merge stops.
+if [[ -n "$held" ]]; then
+  target_head="$(git -C "$TARGET" rev-parse HEAD)"
+  while IFS= read -r -d '' rel; do
+    grep -qxF -- "$rel" <<<"$held" || continue
+    if [[ "$(git -C "$TARGET" hash-object -- "$rel")" == "$(git -C "$WORKTREE" rev-parse "HEAD:$rel")" ]]; then
+      rm -f -- "$TARGET/$rel"
+      echo "REMOVED untracked $TARGET/$rel (identical to this branch's committed copy)"
+    else
+      echo "WARN: $TARGET/$rel is untracked and differs from this branch's committed copy; the merge will refuse to overwrite it" >&2
+    fi
+  done < <(git -C "$WORKTREE" diff --name-only -z --diff-filter=A "$target_head" HEAD -- "$MEMDIR")
+fi
+
+[[ $committed -eq 1 ]] || exit 0
+
+# Parallel tasks each append to the index; without merge=union the second
+# one's merge conflicts on it. Say so here, before the merge stops on it.
+while IFS= read -r -d '' rel; do
+  [[ "$(basename "$rel")" == "MEMORY.md" ]] || continue
+  if ! git -C "$WORKTREE" check-attr merge -- "$rel" | grep -q ': merge: union$'; then
+    echo "WARN: $rel has no merge=union attribute, so parallel branches' index edits conflict when they merge; add to .gitattributes:" >&2
+    echo "  .claude/agent-memory/**/MEMORY.md merge=union" >&2
+    break
+  fi
+done < <(git -C "$WORKTREE" show --name-only -z --format= HEAD)

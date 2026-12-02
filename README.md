@@ -420,7 +420,7 @@ Lead (orchestrator) ──dispatches──▶ Task Implementer Subagents (1 per 
 ```
 
 - **Phases start when their dependencies merge.** A phase waits until every phase in its `depends_on` is merged, so it sees their code; phases that don't depend on each other run side by side, and their PRs merge in letter order.
-- **Tasks within a phase execute in parallel.** Each task gets its own subagent with an auto-provisioned git worktree. File-set isolation (no two tasks in the same phase touch the same files unless `depends_on` orders them) eliminates merge conflicts.
+- **Tasks within a phase execute in parallel.** Each task gets its own subagent with an auto-provisioned git worktree. File-set isolation (no two tasks in the same phase touch the same files unless `depends_on` orders them) eliminates merge conflicts. (A repo that commits its agent memory also needs the `merge=union` line in the FAQ, since every task may add to the index.)
 - **One review per phase.** After a phase's tasks merge, a single implementation-review subagent reads the integrated diff — tasks are not reviewed individually.
 
 ### Task Lifecycle
@@ -529,17 +529,17 @@ The design skill sizes the work and routes it into one of three tiers. **Small**
 It uses feature branches, worktrees for isolation, and squash merges. It never commits directly to main. All changes go through PRs.
 
 **Can my repo commit its agent memory?**
-Yes: its notes ship with the PR. Each worktree starts from its checkout's committed memory, plus any notes your main checkout has that aren't tracked. pr-create and pr-review's fix commits stage new or changed files under `.claude/agent-memory/`, so they reach main through the merge. Meanwhile caliper also merges new memory back into your main checkout, so parallel sessions can share it before merging.
+Yes: its notes ship with the PR. Each worktree starts from its checkout's committed memory, plus any notes your main checkout has that aren't tracked. pr-create and pr-review's fix commits stage new or changed files under `.claude/agent-memory/`, so they reach main through the merge. orchestrate commits each task worktree's memory onto its task branch before merging it into the phase, leaving out notes the phase worktree already holds untracked, so they ship with the phase PR. Meanwhile caliper also merges new memory back into your main checkout, so parallel sessions can share it before merging.
 
 That sharing means a PR may carry a sibling session's note: either one the sibling hasn't pushed yet, or a straggler written after its last push. That's expected. Identical copies merge cleanly. If the sibling edits the note after another worktree copied it, the later of the two merges gets an add/add conflict, which you resolve like any other. A copied note's index line doesn't travel with it, and neither do late edits to notes main already tracks, because seed leaves a worktree's tracked files at HEAD. Those stay uncommitted in your main checkout until you commit them.
 
-When the PR lands, pr-merge pulls main with `--autostash`. It drops untracked notes that match the incoming copy byte-for-byte, and the index lines the pull would otherwise duplicate, which leaves main clean. Three cases stop and report instead of guessing:
+When the PR lands, pr-merge pulls main with `--autostash` (orchestrate fast-forwards its integration worktree the same way when a phase PR merges). It drops untracked notes that match the incoming copy byte-for-byte, and the index lines the pull would otherwise duplicate, which leaves main clean. Three cases stop and report instead of guessing:
 
 - A tracked file, usually the index, edited after the last push blocks the worktree's removal; it has already been merged back into main. A new note written that late doesn't block, since it's merged back and then cleared. In a worktree the session itself created, pr-merge discards the edit after merging it back.
 - An untracked note in main that differs from the incoming copy aborts the pull. It's left for you.
 - A memory file whose merge conflicts on the pull. pr-merge leaves it, and the kept stash, for you to resolve.
 
-If sessions run in parallel, add this line to `.gitattributes`. Without it, two sessions' index edits conflict on nearly every merge, and pr-merge stops on each one. With it, they union-merge:
+If sessions run in parallel, or orchestrate runs tasks in parallel, add this line to `.gitattributes`. Without it, two sessions' index edits conflict on nearly every merge, and pr-merge stops on each one. With it, they union-merge:
 
 ```gitattributes
 .claude/agent-memory/**/MEMORY.md merge=union

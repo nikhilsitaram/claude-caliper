@@ -316,6 +316,173 @@ check_eq "t11: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)
 check_eq "t11: main is clean" "" "$(git -C "$fix/main" status --porcelain -- .claude/agent-memory)"
 check_eq "t11: each pointer indexed once" "1 1" "$(grep -cxF -- '- [alpha](alpha.md)' "$fix/main/$MEM/MEMORY.md") $(grep -cxF -- '- [beta](beta.md)' "$fix/main/$MEM/MEMORY.md")"
 
+# Ref form (issue #355): orchestrate fast-forwards its integration worktree
+# with `caliper-pull-main origin integrate/<feature>`. The branch has no
+# upstream configured, so the set-aside must compare against the fetched ref.
+REF="integrate/f"
+# ref_fixture <name> [union]: new_fixture, plus $REF on origin and checked out
+# in $fix/main with no upstream (as orchestrate's integration worktree is).
+ref_fixture() {
+  local fix
+  fix="$(new_fixture "$@")"
+  git -C "$fix/main" push -q origin "main:$REF" 2>/dev/null
+  git -C "$fix/main" fetch -q origin
+  git -C "$fix/main" switch -q --no-track -c "$REF" "origin/$REF"
+  git -C "$fix/other" fetch -q origin
+  git -C "$fix/other" switch -q --no-track -c "$REF" "origin/$REF"
+  echo "$fix"
+}
+# ref_commit <fix> <index line> [file body]: land a commit on origin's $REF.
+ref_commit() {
+  local fix="$1" line="$2" file="${3:-}" body="${4:-}"
+  git -C "$fix/other" pull -q --ff-only origin "$REF"
+  echo "$line" >> "$fix/other/$MEM/MEMORY.md"
+  [[ -n "$file" ]] && printf '%s\n' "$body" > "$fix/other/$MEM/$file"
+  git -C "$fix/other" add -A
+  git -C "$fix/other" commit -qm "phase: $line"
+  git -C "$fix/other" push -q origin "$REF" 2>/dev/null
+}
+
+# Test 12: a merged phase PR committed a note the integration worktree holds
+# untracked (seeded from main) and an index line it holds dirty: the ref form
+# sets the note aside, fast-forwards, and leaves the worktree clean.
+fix="$(ref_fixture t12 union)"
+ref_commit "$fix" "- [n](n.md)" n.md "the note"
+echo "the note" > "$fix/main/$MEM/n.md"
+echo "- [n](n.md)" >> "$fix/main/$MEM/MEMORY.md"
+check "t12: precondition: no upstream configured" test -z "$(git -C "$fix/main" rev-parse -q --verify '@{u}' 2>/dev/null || true)"
+out="$(run_in "$fix/main" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t12: exits 0" "0" "$rc"
+check_eq "t12: at origin's $REF tip" "$(git -C "$fix/origin.git" rev-parse "$REF")" "$(git -C "$fix/main" rev-parse HEAD)"
+check "t12: reports the removal" grep -q "REMOVED untracked .*n.md" <<<"$out"
+check_eq "t12: worktree is clean" "" "$(git -C "$fix/main" status --porcelain)"
+check_eq "t12: still on $REF" "$REF" "$(git -C "$fix/main" rev-parse --abbrev-ref HEAD)"
+check_eq "t12: main branch not touched" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse main)"
+
+# Test 13: fast-forward only. The branch diverged (a local commit) and
+# tracked memory is dirty: exit non-zero with HEAD, the edit and a set-aside
+# note all as they were, and no stash left behind.
+fix="$(ref_fixture t13)"
+ref_commit "$fix" "- [up](up.md)" n.md "the note"
+echo "local" > "$fix/main/local.txt"
+git -C "$fix/main" add local.txt
+git -C "$fix/main" commit -qm "local commit"
+echo "- [mine](mine.md)" >> "$fix/main/$MEM/MEMORY.md"
+echo "the note" > "$fix/main/$MEM/n.md"
+before="$(git -C "$fix/main" rev-parse HEAD)"
+out="$(run_in "$fix/main" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check "t13: exits non-zero on divergence" test "$rc" -ne 0
+check_eq "t13: HEAD unchanged" "$before" "$(git -C "$fix/main" rev-parse HEAD)"
+check "t13: dirty index edit intact" grep -qxF -- "- [mine](mine.md)" "$fix/main/$MEM/MEMORY.md"
+check_eq "t13: set-aside note put back" "the note" "$(cat "$fix/main/$MEM/n.md" 2>/dev/null || true)"
+check_eq "t13: no stash left behind" "" "$(git -C "$fix/main" stash list)"
+check_eq "t13: nothing left set aside" "" "$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*')"
+check "t13: says it did not fast-forward" grep -q "not fast-forwarded" <<<"$out"
+
+# Test 14: the ref form's autostash pop conflicts (no merge=union): git exits
+# 0, so the helper must not, and it names the kept stash.
+fix="$(ref_fixture t14)"
+ref_commit "$fix" "- [up](up.md)"
+echo "- [local](local.md)" >> "$fix/main/$MEM/MEMORY.md"
+out="$(run_in "$fix/main" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t14: exits 3 on an autostash conflict" "3" "$rc"
+check "t14: names the kept stash" grep -q "stash@{0}" <<<"$out"
+check_eq "t14: fast-forwarded to $REF" "$(git -C "$fix/origin.git" rev-parse "$REF")" "$(git -C "$fix/main" rev-parse HEAD)"
+
+# Test 15: the ref form de-duplicates index lines the union pop doubled.
+fix="$(ref_fixture t15 union)"
+ref_commit "$fix" "- [b](b.md)"
+ref_commit "$fix" "- [a](a.md)"
+printf -- '- [a](a.md)\n- [b](b.md)\n' >> "$fix/main/$MEM/MEMORY.md"
+check "t15: exits 0" run_in "$fix/main" "$SCRIPT" origin "$REF"
+check_eq "t15: no duplicate index lines" "" "$(grep -v '^[[:space:]]*$' "$fix/main/$MEM/MEMORY.md" | sort | uniq -d)"
+check_eq "t15: worktree is clean" "" "$(git -C "$fix/main" status --porcelain)"
+
+# Test 16: arguments. One argument, or an option-like one, is a usage error;
+# a ref the remote lacks fails before anything is touched.
+fix="$(ref_fixture t16)"
+echo "the note" > "$fix/main/$MEM/n.md"
+before="$(git -C "$fix/main" rev-parse HEAD)"
+check "t16: one argument is refused" test "$(run_in "$fix/main" "$SCRIPT" origin >/dev/null 2>&1; echo $?)" -ne 0
+check "t16: an option-like ref is refused" test "$(run_in "$fix/main" "$SCRIPT" origin --all >/dev/null 2>&1; echo $?)" -ne 0
+out="$(run_in "$fix/main" "$SCRIPT" origin integrate/missing 2>&1)" && rc=0 || rc=$?
+check "t16: a missing ref exits non-zero" test "$rc" -ne 0
+check "t16: names the ref it could not fetch" grep -q "integrate/missing" <<<"$out"
+check_eq "t16: HEAD unchanged" "$before" "$(git -C "$fix/main" rev-parse HEAD)"
+check_eq "t16: untracked note untouched" "the note" "$(cat "$fix/main/$MEM/n.md")"
+
+# Test 17: the integration worktree is a linked worktree holding a copy of a
+# main note that differs from what the merged phase PR commits (here a later
+# local edit). The ref form syncs that copy back to main first (main ends
+# with the edit), sets it aside, and fast-forwards. With the sync lock held
+# it changes nothing; with no differing copy it never takes the lock. In a
+# plain checkout (t17b) a differing copy may be the only one, so it still
+# blocks the pull.
+# int_fixture <name>: new_fixture with $REF checked out in a linked worktree
+# $fix/main/.claude/worktrees/feat, no upstream (orchestrate's layout).
+int_fixture() {
+  local fix
+  fix="$(new_fixture "$@")"
+  git -C "$fix/main" push -q origin "main:$REF" 2>/dev/null
+  git -C "$fix/main" fetch -q origin
+  git -C "$fix/main" worktree add -q --no-track -b "$REF" "$fix/main/.claude/worktrees/feat" "origin/$REF"
+  git -C "$fix/other" fetch -q origin
+  git -C "$fix/other" switch -q --no-track -c "$REF" "origin/$REF"
+  echo "$fix"
+}
+fix="$(int_fixture t17 union)"
+INT="$fix/main/.claude/worktrees/feat"
+echo "seeded" > "$fix/main/$MEM/s.md"
+touch -t 202001010000 "$fix/main/$MEM/s.md"
+echo "edited in the integration worktree" > "$INT/$MEM/s.md"
+ref_commit "$fix" "- [s](s.md)" s.md "the phase PR's version"
+before="$(git -C "$INT" rev-parse HEAD)"
+mkdir "$fix/main/.claude/agent-memory/.sync.lock.d"
+out="$(AGENT_MEMORY_LOCK_TRIES=1 run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check "t17: a held sync lock exits non-zero" test "$rc" -ne 0
+check_eq "t17: ... with HEAD unchanged" "$before" "$(git -C "$INT" rev-parse HEAD)"
+check_eq "t17: ... and the differing copy in place" "edited in the integration worktree" "$(cat "$INT/$MEM/s.md" 2>/dev/null || true)"
+rmdir "$fix/main/.claude/agent-memory/.sync.lock.d"
+out="$(run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t17: exits 0" "0" "$rc"
+check_eq "t17: at origin's $REF tip" "$(git -C "$fix/origin.git" rev-parse "$REF")" "$(git -C "$INT" rev-parse HEAD)"
+check "t17: reports the differing copy set aside" grep -q "REMOVED untracked .*s.md (differs" <<<"$out"
+check_eq "t17: worktree is clean" "" "$(git -C "$INT" status --porcelain)"
+check_eq "t17: main got the edit first" "edited in the integration worktree" "$(cat "$fix/main/$MEM/s.md")"
+# t17d: main's copy is the newer one, so the sync leaves it alone and the
+# integration copy is the only one with its content: the pull lands, and
+# the set-aside copy is kept and named rather than deleted.
+fix="$(int_fixture t17d union)"
+INT="$fix/main/.claude/worktrees/feat"
+echo "integration edit" > "$INT/$MEM/s.md"
+touch -t 202001010000 "$INT/$MEM/s.md"
+echo "main edit" > "$fix/main/$MEM/s.md"
+ref_commit "$fix" "- [s](s.md)" s.md "the phase PR's version"
+out="$(run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t17d: exits 0" "0" "$rc"
+check "t17d: reports the kept set-aside" grep -q "KEPT set-aside notes in" <<<"$out"
+aside="$(find "$(git -C "$INT" rev-parse --absolute-git-dir)" -maxdepth 1 -name 'caliper-pull-main.*' ! -name '*.pre.*' | head -1)"
+check_eq "t17d: integration copy kept" "integration edit" "$(cat "$aside/$MEM/s.md" 2>/dev/null || true)"
+check_eq "t17d: main's copy untouched" "main edit" "$(cat "$fix/main/$MEM/s.md")"
+fix="$(int_fixture t17c union)"
+INT="$fix/main/.claude/worktrees/feat"
+ref_commit "$fix" "- [up](up.md)"
+echo "- [local](local.md)" >> "$INT/$MEM/MEMORY.md"
+mkdir "$fix/main/.claude/agent-memory/.sync.lock.d"
+out="$(AGENT_MEMORY_LOCK_TRIES=1 run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t17c: no differing copy: a held lock doesn't matter" "0" "$rc"
+check "t17c: dirty index kept" grep -qxF -- "- [local](local.md)" "$INT/$MEM/MEMORY.md"
+rmdir "$fix/main/.claude/agent-memory/.sync.lock.d"
+out="$(run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t17c: nothing incoming, dirty index: exits 0" "0" "$rc"
+check "t17c: ... and the index edit survives" grep -qxF -- "- [local](local.md)" "$INT/$MEM/MEMORY.md"
+fix="$(ref_fixture t17b)"
+ref_commit "$fix" "- [s](s.md)" s.md "edited by a task"
+echo "seeded" > "$fix/main/$MEM/s.md"
+out="$(run_in "$fix/main" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check "t17b: a plain checkout's differing copy blocks the pull" test "$rc" -ne 0
+check_eq "t17b: the copy is untouched" "seeded" "$(cat "$fix/main/$MEM/s.md")"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]
