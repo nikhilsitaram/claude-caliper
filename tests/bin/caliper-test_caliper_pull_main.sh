@@ -36,7 +36,7 @@ check_eq() {
 
 MEM=".claude/agent-memory/agent-x"
 
-mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1"; }
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }  # GNU first: GNU `stat -f` means --file-system
 
 # $fix/origin.git (bare), $fix/main (the main checkout under test, tracking
 # origin/main) and $fix/other (where "merged PRs" land). Memory is tracked.
@@ -157,6 +157,18 @@ check "t6: upstream line present" grep -qxF -- "- [up](up.md)" "$fix/main/$MEM/M
 check "t6: local line kept" grep -qxF -- "- [local](local.md)" "$fix/main/$MEM/MEMORY.md"
 check_eq "t6: no unmerged paths" "" "$(git -C "$fix/main" ls-files -u)"
 check_eq "t6: no stash left behind" "" "$(git -C "$fix/main" stash list)"
+
+# Test 6b: with merge=union, the same index lines appended in a different
+# order on each side (parallel panes' back-merges vs the merged PRs) union
+# into duplicates; the helper de-duplicates the index, so main ends clean.
+fix="$(new_fixture t6b union)"
+upstream_commit "$fix" "- [b](b.md)"
+upstream_commit "$fix" "- [a](a.md)"
+echo "- [a](a.md)" >> "$fix/main/$MEM/MEMORY.md"
+echo "- [b](b.md)" >> "$fix/main/$MEM/MEMORY.md"
+check "t6b: exits 0" run_in "$fix/main" "$SCRIPT"
+check_eq "t6b: no duplicate index lines" "" "$(grep -v '^[[:space:]]*$' "$fix/main/$MEM/MEMORY.md" | sort | uniq -d)"
+check_eq "t6b: main is clean" "" "$(git -C "$fix/main" status --porcelain)"
 
 # Test 7: untracked notes upstream doesn't add, and files outside agent
 # memory, are never removed.

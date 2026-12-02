@@ -19,6 +19,8 @@ set -euo pipefail
 #     MEMORY.md without a merge=union attribute). git exits 0 there and keeps
 #     the stash; this exits non-zero, naming the stash and the files, and
 #     leaves the conflict for the user rather than guessing a resolution.
+#   - After a clean pull, a dirty MEMORY.md index loses repeated lines (a
+#     merge=union pop duplicates pointers appended in a different order).
 #   - A conflict or stopped rebase an earlier run left behind is refused up
 #     front with a pointer to it, not retried into a generic pull error.
 #
@@ -103,3 +105,16 @@ if [[ -n "$conflicted" ]]; then
   echo "Local changes are kept in ${stash:-the stash}; resolve the files, then drop it." >&2
   exit 3
 fi
+
+# The index is a set of pointer lines (sync-agent-memory union-merges it the
+# same way). With merge=union, lines main's back-merges appended in a
+# different order from the merged PRs come back twice; keep the first of each
+# non-blank line, which loses nothing and usually leaves the index at HEAD.
+while IFS= read -r -d '' rel; do
+  [[ "$(basename "$rel")" == "MEMORY.md" && -f "$rel" ]] || continue
+  deduped="$(awk '!/[^[:space:]]/ || !seen[$0]++' "$rel")"
+  if [[ "$deduped" != "$(cat "$rel")" ]]; then
+    printf '%s\n' "$deduped" > "$rel"
+    echo "DEDUPED repeated index lines in $rel"
+  fi
+done < <(git diff --name-only -z -- .claude/agent-memory)
