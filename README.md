@@ -528,6 +528,23 @@ The design skill sizes the work and routes it into one of three tiers. **Small**
 **Does it modify my git workflow?**
 It uses feature branches, worktrees for isolation, and squash merges. It never commits directly to main. All changes go through PRs.
 
+**Can my repo commit its agent memory?**
+Yes: its notes ship with the PR. Each worktree starts from its checkout's committed memory, plus any notes your main checkout has that aren't tracked. pr-create and pr-review's fix commits stage new or changed files under `.claude/agent-memory/`, so they reach main through the merge. Meanwhile caliper also merges new memory back into your main checkout, so parallel sessions can share it before merging.
+
+That sharing means a PR may carry a sibling session's note: either one the sibling hasn't pushed yet, or a straggler written after its last push. That's expected. Identical copies merge cleanly. If the sibling edits the note after another worktree copied it, the later of the two merges gets an add/add conflict, which you resolve like any other. A copied note's index line doesn't travel with it, and neither do late edits to notes main already tracks, because seed leaves a worktree's tracked files at HEAD. Those stay uncommitted in your main checkout until you commit them.
+
+When the PR lands, pr-merge pulls main with `--autostash`. It drops untracked notes that match the incoming copy byte-for-byte, and the index lines the pull would otherwise duplicate, which leaves main clean. Three cases stop and report instead of guessing:
+
+- A tracked file, usually the index, edited after the last push blocks the worktree's removal; it has already been merged back into main. A new note written that late doesn't block, since it's merged back and then cleared. In a worktree the session itself created, pr-merge discards the edit after merging it back.
+- An untracked note in main that differs from the incoming copy aborts the pull. It's left for you.
+- A memory file whose merge conflicts on the pull. pr-merge leaves it, and the kept stash, for you to resolve.
+
+If sessions run in parallel, add this line to `.gitattributes`. Without it, two sessions' index edits conflict on nearly every merge, and pr-merge stops on each one. With it, they union-merge:
+
+```gitattributes
+.claude/agent-memory/**/MEMORY.md merge=union
+```
+
 **The design skill isn't firing — Claude just starts coding.**
 Restart Claude Code after installing, then start a **new session**. Existing sessions don't pick up plugin changes. If it still doesn't fire, verify the plugin is loaded: run `/plugin` and check that caliper appears in the list.
 

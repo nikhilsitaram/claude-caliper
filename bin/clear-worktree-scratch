@@ -11,8 +11,10 @@ set -euo pipefail
 # the remove refuses and the caller's stop-on-failure rule halts cleanup (issue
 # #297). Only untracked, non-ignored files are deleted: tracked memory (repos
 # that commit it) stays, and ignored files — including a draft dir caliper-draft
-# has made self-ignoring — never block a remove. Removing the worktree is left
-# to the caller.
+# has made self-ignoring — never block a remove. In those repos the PR commits
+# its notes (pr-create, pr-review), so tracked memory left dirty here was
+# written after the last push: it blocks the remove and the caller reports it.
+# Removing the worktree is left to the caller.
 #
 # Paths resolve under the worktree, never the caller's cwd — callers run this
 # from the main checkout or the integration worktree, which hold their own

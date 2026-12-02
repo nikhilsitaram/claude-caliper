@@ -42,6 +42,23 @@ new_fixture() {
   echo "$fix"
 }
 
+# A repo that commits its agent memory. Callers add the worktree after the
+# commit, so its checkout holds HEAD's tracked copies with fresh mtimes.
+new_tracked_fixture() {
+  local raw="$TMPDIR_BASE/$1"
+  mkdir -p "$raw/.claude/agent-memory/agent-x"
+  local fix
+  fix="$(cd "$raw" && pwd -P)"
+  git -C "$fix" init -q -b main
+  git -C "$fix" config user.email "test@example.com"
+  git -C "$fix" config user.name "test"
+  printf '# Index\n- [x](x.md)\n' > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+  echo "v1" > "$fix/.claude/agent-memory/agent-x/x.md"
+  git -C "$fix" add .claude
+  git -C "$fix" -c commit.gpgsign=false commit -qm "track memory"
+  echo "$fix"
+}
+
 # Seed a memory file into the main repo before seeding the worktree.
 seed_main() {
   mkdir -p "$1/.claude/agent-memory/agent-x"
@@ -162,6 +179,55 @@ if "$SCRIPT" >/dev/null 2>&1; then
 else
   echo "PASS: t8: errors without arg"; pass=$((pass + 1))
 fi
+
+# Test 11: a main file git lists as unmerged (an autostash pop that
+# conflicted, issue #354) is not seeded, so its markers can't spread; the rest
+# still is, including a note that merely quotes conflict markers.
+fix="$(new_fixture t11)"
+seed_main "$fix"
+git -C "$fix" add .claude/agent-memory/agent-x/MEMORY.md
+git -C "$fix" -c commit.gpgsign=false commit -qm "track index"
+git -C "$fix" checkout -q -b side
+echo "- [side](side.md)" >> "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+git -C "$fix" -c commit.gpgsign=false commit -qam "side"
+git -C "$fix" checkout -q main
+echo "- [main](main.md)" >> "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+git -C "$fix" -c commit.gpgsign=false commit -qam "main"
+git -C "$fix" merge -q side >/dev/null 2>&1 || true
+printf 'Gotcha: a conflict looks like\n<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n' > "$fix/.claude/agent-memory/agent-x/quoted.md"
+check "t11: precondition: main's index is unmerged" test -n "$(git -C "$fix" ls-files -u)"
+err="$("$SCRIPT" "$fix/wt" 2>&1)" && rc=0 || rc=$?
+check_eq "t11: still exits 0" "0" "$rc"
+check "t11: conflicted MEMORY.md not seeded" test ! -e "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
+check "t11: warns, naming the file" grep -q "agent-x/MEMORY.md" <<<"$err"
+check "t11: other memory still seeded" test -f "$fix/wt/.claude/agent-memory/agent-x/prior.md"
+check "t11: note quoting conflict markers still seeded" test -f "$fix/wt/.claude/agent-memory/agent-x/quoted.md"
+
+# Test tr1 (tracked memory): seed leaves the worktree's tracked files at HEAD
+# even when main holds a newer uncommitted edit, so a fresh worktree starts
+# clean; a note main has but doesn't track is still seeded.
+fix="$(new_tracked_fixture tr1)"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+sleep 1
+echo "v2 uncommitted in main" > "$fix/.claude/agent-memory/agent-x/x.md"
+echo "untracked in main" > "$fix/.claude/agent-memory/agent-x/extra.md"
+"$SCRIPT" "$fix/wt"
+check_eq "tr1: tracked note stays at HEAD" "v1" "$(cat "$fix/wt/.claude/agent-memory/agent-x/x.md")"
+check_eq "tr1: tracked files clean" "" "$(git -C "$fix/wt" status --porcelain --untracked-files=no)"
+check_eq "tr1: untracked main note still seeded" "untracked in main" "$(cat "$fix/wt/.claude/agent-memory/agent-x/extra.md" 2>/dev/null || true)"
+
+# Test tr2 (tracked memory): a tracked note with a non-ASCII name (which git
+# quotes unless asked for NUL-delimited output) is left at HEAD too.
+fix="$(new_tracked_fixture tr2)"
+echo "v1" > "$fix/.claude/agent-memory/agent-x/café.md"
+git -C "$fix" add .claude
+git -C "$fix" -c commit.gpgsign=false commit -qm "accented note"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+sleep 1
+echo "v2 uncommitted in main" > "$fix/.claude/agent-memory/agent-x/café.md"
+"$SCRIPT" "$fix/wt"
+check_eq "tr2: non-ASCII tracked note stays at HEAD" "v1" "$(cat "$fix/wt/.claude/agent-memory/agent-x/café.md")"
+check_eq "tr2: tracked files clean" "" "$(git -C "$fix/wt" status --porcelain --untracked-files=no)"
 
 echo "---"
 echo "Passed: $pass, Failed: $fail"

@@ -93,6 +93,8 @@ gh api repos/{owner}/{repo}/pulls/$PR_NUMBER/comments --paginate --jq '.[]' \
 
 Empty output = every root thread has a reply. Flatten pages with `--paginate --jq '.[]'`, then aggregate the whole set with `jq -s`; the cross-reference run *inside* `--paginate --jq` evaluates per page and misses a reply that lands on a later page.
 
+**Fix commits** (Steps 5, 6, 8) stage tracked agent memory as pr-create Step 5 does, so notes written since the last push ship with the PR.
+
 ### Step 5: External Feedback
 
 **Wait for CI and bots** with the shared poller — hand-rolled loops are refused under worktree isolation and hang on states they miss (a conflicting PR never starts its checks):

@@ -12,6 +12,8 @@ set -euo pipefail
 # Merge policy:
 #   - individual memory files: copy-if-newer (never clobber a newer main copy)
 #   - MEMORY.md (the index): union-merge — every unique line from both, single header
+#   - in a repo that commits its memory: files tracked and unchanged against the
+#     worktree's HEAD are skipped (issue #354)
 # Serialized with a portable mkdir-based lock (flock is absent on macOS, where the
 # hook actually runs). Idempotent; no-op against the main repo or a worktree with
 # no real agent-memory dir.
@@ -51,7 +53,8 @@ mkdir -p "$DEST"
 # --- portable lock (mkdir is atomic on POSIX filesystems) ------------------
 LOCK="$DEST/.sync.lock.d"
 lock_mtime() {
-  stat -f %m "$LOCK" 2>/dev/null || stat -c %Y "$LOCK" 2>/dev/null || echo 0
+  # GNU first: on Linux `stat -f` means --file-system and prints junk, not a failure.
+  stat -c %Y "$LOCK" 2>/dev/null || stat -f %m "$LOCK" 2>/dev/null || echo 0
 }
 # Retry count is env-overridable so tests can fail fast; default ~10s (100 * 0.1s).
 locked=0
@@ -85,11 +88,38 @@ fi
 trap cleanup EXIT
 
 # --- merge ------------------------------------------------------------------
+# In a repo that commits its memory, a tracked file unchanged against the
+# worktree's HEAD carries nothing new, and checkout gave it a fresh mtime that
+# copy-if-newer would prefer over main's uncommitted edits: skip it. Committed
+# notes reach main through the merge. --no-renames lists both sides of a rename.
+# NUL-delimited (-z) lists: plain output quotes non-ASCII names, which would
+# never match the paths below.
+tracked="$(git -C "$WORKTREE" ls-files -z -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || tracked=""
+# Main paths git lists as unmerged (a conflicted autostash pop) wait for the
+# user: copying or appending into one would muddle the conflict. Skipping one
+# exits non-zero at the end, like a lock skip, so clear-worktree-scratch keeps
+# the worktree's copy, which may be the only one.
+held=0
+unmerged="$(git -C "$MAIN_ROOT" ls-files -u -z -- .claude/agent-memory 2>/dev/null | tr '\0' '\n' | cut -f2 | sort -u)" || unmerged=""
+changed=""
+if [[ -n "$tracked" ]]; then
+  changed="$(git -C "$WORKTREE" diff --no-renames --name-only -z HEAD -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || changed=""
+fi
+
 # Skip our own control paths (lock dir, tmp files) so they never round-trip into
 # main and get re-seeded into worktrees.
 while IFS= read -r -d '' src_file; do
   rel="${src_file#"$SRC"/}"
   dest_file="$DEST/$rel"
+  if [[ -n "$unmerged" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$unmerged"; then
+    echo "WARN: not syncing into $DEST/$rel: it has an unresolved merge conflict" >&2
+    held=1
+    continue
+  fi
+  if [[ -n "$tracked" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$tracked" \
+    && ! grep -qxF ".claude/agent-memory/$rel" <<<"$changed"; then
+    continue
+  fi
   mkdir -p "$(dirname "$dest_file")"
 
   if [[ "$(basename "$src_file")" == "MEMORY.md" && -f "$dest_file" ]]; then
@@ -99,10 +129,11 @@ while IFS= read -r -d '' src_file; do
     # and an unchanged index is left byte-identical (no rewrite, no mtime churn).
     # The tmp is named .sync.* so crash litter is skipped by both seed and sync.
     # New non-blank worktree lines not already in main. seen[] is seeded from
-    # main AND accumulates across the worktree file (!seen[$0]++), so a line
+    # main (matched by FILENAME, not NR==FNR, so an empty main index still
+    # counts as main's) AND accumulates across the worktree file (!seen[$0]++), so a line
     # duplicated within the worktree is appended at most once. Empty result =>
     # nothing new => leave main byte-identical (no rewrite, no mtime churn).
-    new_lines="$(awk 'NR==FNR { seen[$0]=1; next } $0 ~ /[^[:space:]]/ && !seen[$0]++' "$dest_file" "$src_file")"
+    new_lines="$(awk 'FILENAME == ARGV[1] { seen[$0]=1; next } $0 ~ /[^[:space:]]/ && !seen[$0]++' "$dest_file" "$src_file")"
     if [[ -n "$new_lines" ]]; then
       SYNC_TMP="$(dirname "$dest_file")/.sync.tmp.$$"
       cp "$dest_file" "$SYNC_TMP"
@@ -117,3 +148,8 @@ while IFS= read -r -d '' src_file; do
     cp -p "$src_file" "$dest_file"
   fi
 done < <(find "$SRC" -type f -not -path '*/.sync.*' -print0)
+
+if [[ $held -eq 1 ]]; then
+  echo "ERROR: some memory was not synced (unresolved conflicts in $DEST)" >&2
+  exit 1
+fi

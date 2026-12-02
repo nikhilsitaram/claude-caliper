@@ -40,6 +40,23 @@ new_fixture() {
   echo "$fix"
 }
 
+# A repo that commits its agent memory. Callers add the worktree after the
+# commit, so its checkout holds HEAD's tracked copies with fresh mtimes.
+new_tracked_fixture() {
+  local raw="$TMPDIR_BASE/$1"
+  mkdir -p "$raw/.claude/agent-memory/agent-x"
+  local fix
+  fix="$(cd "$raw" && pwd -P)"
+  git -C "$fix" init -q -b main
+  git -C "$fix" config user.email "test@example.com"
+  git -C "$fix" config user.name "test"
+  printf '# Index\n- [x](x.md)\n' > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+  echo "v1" > "$fix/.claude/agent-memory/agent-x/x.md"
+  git -C "$fix" add .claude
+  git -C "$fix" -c commit.gpgsign=false commit -qm "track memory"
+  echo "$fix"
+}
+
 # Test 1: individual memory files written in the worktree are copied into main
 fix="$(new_fixture t1)"
 mkdir -p "$fix/wt/.claude/agent-memory/agent-x"
@@ -105,6 +122,19 @@ printf '# Memory Index\n\n- [One](one.md) — a\n- [Dup](dup.md) — d\n- [Dup](
 dup_count="$(grep -c 'Dup](dup.md)' "$fix/.claude/agent-memory/agent-x/MEMORY.md" 2>/dev/null || echo 0)"
 check_eq "t2e: duplicated worktree line appended once" "1" "$dup_count"
 
+# Test 2g: a lock left by a crashed holder (>30s old) is stolen and the sync
+# goes through, on GNU stat (Linux) as well as BSD stat (macOS).
+fix="$(new_fixture t2g)"
+mkdir -p "$fix/.claude/agent-memory/.sync.lock.d" "$fix/wt/.claude/agent-memory/agent-x"
+touch -t 202001010000 "$fix/.claude/agent-memory/.sync.lock.d"
+echo "after steal" > "$fix/wt/.claude/agent-memory/agent-x/stolen.md"
+if AGENT_MEMORY_LOCK_TRIES=3 "$SCRIPT" "$fix/wt" 2>/dev/null; then
+  echo "PASS: t2g: stale lock stolen, sync succeeds"; pass=$((pass + 1))
+else
+  echo "FAIL: t2g: stale lock stolen, sync succeeds"; fail=$((fail + 1))
+fi
+check_eq "t2g: memory merged after the steal" "after steal" "$(cat "$fix/.claude/agent-memory/agent-x/stolen.md" 2>/dev/null || true)"
+
 # Test 2f: lock held by a fresh (non-stale) holder -> sync skips (fail-closed),
 # leaving the worktree's memory unmerged rather than racing the merge.
 fix="$(new_fixture t2f)"
@@ -144,7 +174,10 @@ fix="$(new_fixture t4)"
 mkdir -p "$fix/wt/.claude/agent-memory/agent-x"
 echo "persistent" > "$fix/wt/.claude/agent-memory/agent-x/persistent.md"
 "$SCRIPT" "$fix/wt"
-git -C "$fix" worktree remove "$fix/wt" --force >/dev/null
+# The real cleanup path: clear caliper's scratch, then a bare remove.
+"$REPO_ROOT/bin/clear-worktree-scratch" "$fix/wt"
+git -C "$fix" worktree remove "$fix/wt" >/dev/null
+check "t4: worktree removed" test ! -e "$fix/wt"
 check "t4: synced memory survives worktree removal" test -f "$fix/.claude/agent-memory/agent-x/persistent.md"
 
 # Test 5: no-op when run against the main repo
@@ -226,6 +259,72 @@ if "$SCRIPT" >/dev/null 2>&1; then
 else
   echo "PASS: t9: errors without arg"; pass=$((pass + 1))
 fi
+
+# Test tr1 (tracked memory): main's uncommitted edit to a tracked note, made
+# before the worktree existed, survives seed + sync of an untouched worktree
+# (its checkout copy is newer by mtime but carries nothing new).
+fix="$(new_tracked_fixture tr1)"
+sleep 1
+echo "v2 uncommitted in main" > "$fix/.claude/agent-memory/agent-x/x.md"
+sleep 1
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+"$REPO_ROOT/bin/seed-agent-memory" "$fix/wt"
+"$SCRIPT" "$fix/wt"
+check_eq "tr1: main's uncommitted edit survives" "v2 uncommitted in main" "$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
+
+# Test tr2 (tracked memory): a tracked note the worktree changed, and a new
+# untracked one, still sync to main; an unchanged tracked index adds nothing.
+fix="$(new_tracked_fixture tr2)"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+printf '# Index\n' > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+sleep 1
+echo "v2 from the worktree" > "$fix/wt/.claude/agent-memory/agent-x/x.md"
+echo "new" > "$fix/wt/.claude/agent-memory/agent-x/new.md"
+"$SCRIPT" "$fix/wt"
+check_eq "tr2: changed tracked note synced" "v2 from the worktree" "$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
+check_eq "tr2: new untracked note synced" "new" "$(cat "$fix/.claude/agent-memory/agent-x/new.md" 2>/dev/null || true)"
+check_eq "tr2: unchanged index adds nothing" "# Index" "$(cat "$fix/.claude/agent-memory/agent-x/MEMORY.md")"
+
+# Test tr3 (tracked memory): the tr1 guarantee holds for a non-ASCII name.
+fix="$(new_tracked_fixture tr3)"
+echo "v1" > "$fix/.claude/agent-memory/agent-x/café.md"
+git -C "$fix" add .claude
+git -C "$fix" -c commit.gpgsign=false commit -qm "accented note"
+sleep 1
+echo "v2 uncommitted in main" > "$fix/.claude/agent-memory/agent-x/café.md"
+sleep 1
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+"$SCRIPT" "$fix/wt"
+check_eq "tr3: main's uncommitted edit survives (non-ASCII name)" "v2 uncommitted in main" "$(cat "$fix/.claude/agent-memory/agent-x/café.md")"
+
+# Test tr4 (tracked memory): a main path git lists as unmerged (an autostash
+# pop that conflicted) is left for the user, never overwritten or appended to.
+fix="$(new_tracked_fixture tr4)"
+git -C "$fix" checkout -q -b side
+echo "side" > "$fix/.claude/agent-memory/agent-x/x.md"
+git -C "$fix" -c commit.gpgsign=false commit -qam side
+git -C "$fix" checkout -q main
+echo "main" > "$fix/.claude/agent-memory/agent-x/x.md"
+git -C "$fix" -c commit.gpgsign=false commit -qam main
+git -C "$fix" merge -q side >/dev/null 2>&1 || true
+check "tr4: precondition: x.md is unmerged" test -n "$(git -C "$fix" ls-files -u)"
+before="$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
+git -C "$fix" worktree add -q "$fix/wt" -b wt side 2>/dev/null
+sleep 1
+echo "newer from the worktree" > "$fix/wt/.claude/agent-memory/agent-x/x.md"
+err="$("$SCRIPT" "$fix/wt" 2>&1)" && rc=0 || rc=$?
+check "tr4: exits non-zero, so clear keeps the worktree copy" test "$rc" -ne 0
+check_eq "tr4: conflicted main note untouched" "$before" "$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
+check "tr4: warns, naming the file" grep -q "agent-x/x.md" <<<"$err"
+
+# Test t2h: an empty main index still receives the worktree's new lines (an
+# empty first input must not make the merge read the worktree file as main's).
+fix="$(new_fixture t2h)"
+mkdir -p "$fix/.claude/agent-memory/agent-x" "$fix/wt/.claude/agent-memory/agent-x"
+: > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+printf '# Index\n- [n](n.md)\n' > "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check "t2h: new line reaches an empty main index" grep -qxF -- "- [n](n.md)" "$fix/.claude/agent-memory/agent-x/MEMORY.md"
 
 echo "---"
 echo "Passed: $pass, Failed: $fail"

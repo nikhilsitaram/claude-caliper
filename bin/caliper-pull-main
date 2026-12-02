@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# caliper-pull-main
+#
+# Fast-forward the current checkout (pr-merge runs it in the main checkout after
+# removing a worktree) with `git pull --rebase --autostash`, made safe for repos
+# that git-track .claude/agent-memory (issue #354). sync-agent-memory's
+# back-merges leave main's tracked memory modified and new notes untracked; a
+# plain `git pull --rebase` refuses the dirty tree.
+#
+#   - Before pulling, an untracked, non-ignored file under .claude/agent-memory
+#     is removed when the upstream adds a byte-identical copy (a note the
+#     back-merge dropped here that the merged PR also committed); otherwise git
+#     aborts with "untracked working tree files would be overwritten". A file
+#     that differs is left alone: it may be the only copy, so the pull aborts
+#     and the caller reports. If the pull fails, removed files are put back,
+#     unless its rebase stopped partway: then they stay set aside, named.
+#   - After pulling, unmerged paths mean the autostash pop conflicted (e.g.
+#     MEMORY.md without a merge=union attribute). git exits 0 there and keeps
+#     the stash; this exits non-zero, naming the stash and the files, and
+#     leaves the conflict for the user rather than guessing a resolution.
+#   - After a clean pull that brought commits in, a dirty MEMORY.md index drops
+#     copies of a line beyond HEAD's count (a merge=union pop duplicates
+#     pointers appended in a different order).
+#   - A conflict or stopped rebase an earlier run left behind is refused up
+#     front with a pointer to it, not retried into a generic pull error.
+#
+# Exit: 0 pulled cleanly; non-zero otherwise, with the reason on stderr.
+
+[[ $# -eq 0 ]] || { echo "Usage: caliper-pull-main" >&2; exit 1; }
+
+cd "$(git rev-parse --show-toplevel)"
+
+autostash_ref() {
+  git stash list --format='%gd %gs' | awk '$2 == "autostash" { print $1; exit }'
+}
+
+rebase_hint() {
+  local d
+  for d in rebase-merge rebase-apply; do
+    if [[ -d "$(git rev-parse --path-format=absolute --git-path "$d")" ]]; then
+      echo "A rebase is in progress (local commits on this branch?): finish it, or run git rebase --abort, which restores autostashed changes." >&2
+      return 0
+    fi
+  done
+  return 1
+}
+
+# A state an earlier pull left behind: say so rather than letting the pull
+# fail with a generic error.
+if rebase_hint; then
+  echo "ERROR: not pulling until that rebase is resolved" >&2
+  exit 1
+fi
+if [[ -n "$(git ls-files -u)" ]]; then
+  echo "ERROR: unresolved conflict in:" >&2
+  git diff --name-only --diff-filter=U | sed 's/^/  /' >&2
+  stash="$(autostash_ref || true)"
+  echo "Resolve the files first (an autostash an earlier pull kept: ${stash:-none})." >&2
+  exit 3
+fi
+
+# Set aside with mv, not deleted, so a failed pull can put them back with their
+# mtimes intact: sync-agent-memory's copy-if-newer compares against them.
+removed=()
+ASIDE="$(git rev-parse --absolute-git-dir)/caliper-pull-main.$$"
+if git fetch -q && git rev-parse -q --verify '@{u}' >/dev/null; then
+  while IFS= read -r -d '' rel; do
+    up="$(git rev-parse -q --verify "@{u}:$rel" 2>/dev/null)" || continue
+    if [[ "$(git hash-object -- "$rel")" == "$up" ]]; then
+      mkdir -p "$ASIDE/$(dirname "$rel")"
+      mv -- "$rel" "$ASIDE/$rel"
+      removed+=("$rel")
+      echo "REMOVED untracked $rel (identical to the incoming copy)"
+    fi
+  done < <(git ls-files -z -o --exclude-standard -- .claude/agent-memory)
+fi
+
+# Snapshot each dirty index before the pull, so the dedupe below can keep
+# repetitions that were already there and drop only ones the pull introduced.
+PRE="$(git rev-parse --absolute-git-dir)/caliper-pull-main.pre.$$"
+trap 'rm -rf -- "$PRE"' EXIT
+while IFS= read -r -d '' rel; do
+  [[ "$(basename "$rel")" == "MEMORY.md" && -f "$rel" ]] || continue
+  mkdir -p "$PRE/$(dirname "$rel")"
+  cp -p -- "$rel" "$PRE/$rel"
+done < <(git diff --name-only -z HEAD -- .claude/agent-memory)
+
+before="$(git rev-parse HEAD)"
+rc=0
+git pull --rebase --autostash || rc=$?
+[[ $rc -eq 0 ]] && rm -rf -- "$ASIDE"
+
+if [[ $rc -ne 0 ]]; then
+  echo "ERROR: git pull --rebase --autostash failed (exit $rc); main checkout not fast-forwarded" >&2
+  # A rebase that stopped partway has the upstream copies in the tree, and the
+  # advised `git rebase --abort` would take them away again: keep the set-aside
+  # notes whole and say where they are.
+  if rebase_hint; then
+    [[ ${#removed[@]} -gt 0 ]] && echo "Set-aside notes are kept in $ASIDE; move them back after aborting." >&2
+    exit "$rc"
+  fi
+  # A failed put-back must not hide the pull's error and exit status, and a
+  # note that couldn't go back stays in $ASIDE rather than being deleted.
+  kept=0
+  # Length guard: "${removed[@]}" on an empty array trips set -u on bash 3.2.
+  if [[ ${#removed[@]} -gt 0 ]]; then
+    for rel in "${removed[@]}"; do
+      [[ -e "$rel" ]] || mv -- "$ASIDE/$rel" "$rel" || {
+        echo "WARN: could not put back $rel; it is in $ASIDE" >&2
+        kept=1
+      }
+    done
+  fi
+  [[ $kept -eq 1 ]] || rm -rf -- "$ASIDE"
+  exit "$rc"
+fi
+
+conflicted="$(git diff --name-only --diff-filter=U)"
+if [[ -n "$conflicted" ]]; then
+  stash="$(autostash_ref)"
+  echo "ERROR: the pull landed, but re-applying local changes conflicted in:" >&2
+  sed 's/^/  /' <<<"$conflicted" >&2
+  echo "Local changes are kept in ${stash:-the stash}; resolve the files, then drop it." >&2
+  while IFS= read -r rel; do
+    if [[ "$(basename "$rel")" == "MEMORY.md" ]] && ! git check-attr merge -- "$rel" | grep -q ': merge: union$'; then
+      echo "Parallel sessions conflict on the index without it; add to .gitattributes:" >&2
+      echo "  .claude/agent-memory/**/MEMORY.md merge=union" >&2
+      break
+    fi
+  done <<<"$conflicted"
+  exit 3
+fi
+
+# The index is a set of pointer lines (sync-agent-memory union-merges it the
+# same way). With merge=union, lines main's back-merges appended in a
+# different order from the merged PRs come back twice. When the pull brought
+# commits in, drop copies of a non-blank line beyond the larger of its counts
+# in HEAD's index and the pre-pull copy (at least one), so repetitions HEAD or
+# the local edit already had, such as separators, stay.
+# The tmp is named .sync.* so crash litter is skipped by both seed and sync.
+if [[ "$(git rev-parse HEAD)" != "$before" ]]; then
+  while IFS= read -r -d '' rel; do
+    [[ "$(basename "$rel")" == "MEMORY.md" && -f "$rel" ]] || continue
+    tmp="$(dirname "$rel")/.sync.dedupe.$$"
+    pre="$PRE/$rel"; [[ -f "$pre" ]] || pre=/dev/null
+    # FILENAME, not NR==FNR: HEAD may lack the file, and an empty first input
+    # would make NR==FNR treat the working copy as HEAD's and print nothing.
+    awk 'FILENAME == ARGV[1] { head[$0]++; next }
+         FILENAME == ARGV[2] { prev[$0]++; next }
+         !/[^[:space:]]/ { print; next }
+         { cap = head[$0]; if (prev[$0] > cap) cap = prev[$0]; if (cap < 1) cap = 1 }
+         seen[$0]++ < cap' <(git show "HEAD:$rel" 2>/dev/null) "$pre" "$rel" > "$tmp"
+    if cmp -s "$tmp" "$rel"; then
+      rm -f -- "$tmp"
+    else
+      mv -- "$tmp" "$rel"
+      echo "DEDUPED repeated index lines in $rel"
+    fi
+  done < <(git diff --name-only -z -- .claude/agent-memory)
+fi

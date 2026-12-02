@@ -193,6 +193,69 @@ check "t8: runs cleanly from main's cwd" run_from "$fix" "$SCRIPT" "$fix/wt"
 check "t8: bare git worktree remove succeeds" git -C "$fix" worktree remove "$fix/wt"
 check "t8: draft is gone with the worktree" test ! -e "$fix/wt/.caliper-draft"
 
+# A repo that commits its agent memory: main's tracked index and note exist in
+# every worktree's checkout.
+new_tracked_fixture() {
+  local raw="$TMPDIR_BASE/$1"
+  mkdir -p "$raw/.claude/agent-memory/agent-x"
+  local fix
+  fix="$(cd "$raw" && pwd -P)"
+  git -C "$fix" init -q -b main
+  git -C "$fix" config user.email "test@example.com"
+  git -C "$fix" config user.name "test"
+  printf '# Index\n- [old](old.md)\n' > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+  echo "old note" > "$fix/.claude/agent-memory/agent-x/old.md"
+  echo "doomed" > "$fix/.claude/agent-memory/agent-x/doomed.md"
+  git -C "$fix" add .claude
+  git -C "$fix" -c commit.gpgsign=false commit -qm "track memory"
+  git -C "$fix" worktree add -q "$fix/wt" -b wt-branch
+  echo "$fix"
+}
+
+# Test 9: the pane committed its notes with the PR (pr-create stages tracked
+# memory), so after the sync the worktree is clean and a bare remove succeeds.
+fix="$(new_tracked_fixture t9)"
+mem="$fix/wt/.claude/agent-memory/agent-x"
+echo "- [new](new.md)" >> "$mem/MEMORY.md"
+echo "new note" > "$mem/new.md"
+"$REPO_ROOT/bin/sync-agent-memory" "$fix/wt"   # the SubagentStop back-merge
+git -C "$fix/wt" add .claude/agent-memory
+git -C "$fix/wt" -c commit.gpgsign=false commit -qm "ship notes with the PR"
+check "t9: runs cleanly from main's cwd" run_from "$fix" "$SCRIPT" "$fix/wt"
+check_eq "t9: committed notes untouched" "new note" "$(git -C "$fix/wt" show HEAD:.claude/agent-memory/agent-x/new.md)"
+check_eq "t9: worktree is clean afterwards" "" "$(git -C "$fix/wt" status --porcelain)"
+check "t9: bare git worktree remove succeeds" git -C "$fix" worktree remove "$fix/wt"
+
+# Test 10: on a failed sync (held lock) the dirty tracked memory is untouched:
+# it may be the only copy.
+fix="$(new_tracked_fixture t10)"
+echo "- [only](only.md)" >> "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
+mkdir -p "$fix/.claude/agent-memory/.sync.lock.d"
+check_fails "t10: exits non-zero when sync skips on a held lock" env AGENT_MEMORY_LOCK_TRIES=2 "$SCRIPT" "$fix/wt"
+check "t10: uncommitted index change kept" grep -qxF -- "- [only](only.md)" "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
+check_eq "t10: still shows as modified" " M .claude/agent-memory/agent-x/MEMORY.md" "$(git -C "$fix/wt" status --porcelain -- .claude/agent-memory)"
+
+# Test 11: tracked memory written after the last push stays dirty: it is
+# synced to main, never discarded, and still blocks the bare remove so the
+# caller reports it.
+fix="$(new_tracked_fixture t11)"
+echo "- [late](late.md)" >> "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
+check "t11: runs cleanly from main's cwd" run_from "$fix" "$SCRIPT" "$fix/wt"
+check "t11: late index line synced to main" grep -qxF -- "- [late](late.md)" "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+check "t11: late index line kept in the worktree" grep -qxF -- "- [late](late.md)" "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
+check_fails "t11: bare remove still refuses" git -C "$fix" worktree remove "$fix/wt"
+
+# Test 12: seed + sync of an untouched tracked-memory worktree leave both it
+# and main's uncommitted note edit alone, so the remove succeeds.
+fix="$(new_tracked_fixture t12)"
+sleep 1
+echo "main's uncommitted edit" > "$fix/.claude/agent-memory/agent-x/old.md"
+"$SEED" "$fix/wt"
+check "t12: runs cleanly from main's cwd" run_from "$fix" "$SCRIPT" "$fix/wt"
+check_eq "t12: main's edit survives" "main's uncommitted edit" "$(cat "$fix/.claude/agent-memory/agent-x/old.md")"
+check_eq "t12: worktree is clean afterwards" "" "$(git -C "$fix/wt" status --porcelain)"
+check "t12: bare git worktree remove succeeds" git -C "$fix" worktree remove "$fix/wt"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]
