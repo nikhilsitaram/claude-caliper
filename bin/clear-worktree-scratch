@@ -9,10 +9,13 @@ set -euo pipefail
 # plus document drafts in .caliper-draft/ (and the pre-#306 .claude/caliper-draft/).
 # In repos that don't gitignore .claude/ that scratch is untracked content, so
 # the remove refuses and the caller's stop-on-failure rule halts cleanup (issue
-# #297). Only untracked, non-ignored files are deleted: tracked memory (repos
-# that commit it) stays, and ignored files — including a draft dir caliper-draft
-# has made self-ignoring — never block a remove. Removing the worktree is left
-# to the caller.
+# #297). Only untracked, non-ignored files are deleted, and ignored files —
+# including a draft dir caliper-draft has made self-ignoring — never block a
+# remove. In repos that commit their memory, tracked memory files with
+# uncommitted changes (seed and the back-merge modify them) are restored to the
+# worktree's HEAD once the sync has persisted them to main (issue #354); memory
+# the branch committed keeps its commit. Removing the worktree is left to the
+# caller.
 #
 # Paths resolve under the worktree, never the caller's cwd — callers run this
 # from the main checkout or the integration worktree, which hold their own
@@ -54,6 +57,18 @@ fi
   echo "ERROR: sync-agent-memory failed; leaving $WORKTREE untouched" >&2
   exit 1
 }
+
+# Tracked memory with uncommitted changes (staged, unstaged, deleted, or staged
+# new) goes back to the worktree's HEAD: the sync just persisted it to main.
+# Before the untracked sweep, so a path this only unstages still gets deleted.
+dirty=()
+while IFS= read -r -d '' rel; do
+  dirty+=("$rel")
+done < <(git -C "$WORKTREE" diff --name-only -z HEAD -- .claude/agent-memory)
+# Length guard: "${dirty[@]}" on an empty array trips set -u on bash 3.2.
+if [[ ${#dirty[@]} -gt 0 ]]; then
+  git -C "$WORKTREE" restore --source=HEAD --staged --worktree -- "${dirty[@]}"
+fi
 
 while IFS= read -r -d '' rel; do
   rm -f -- "$WORKTREE/$rel"
