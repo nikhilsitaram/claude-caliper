@@ -316,6 +316,101 @@ check_eq "t11: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)
 check_eq "t11: main is clean" "" "$(git -C "$fix/main" status --porcelain -- .claude/agent-memory)"
 check_eq "t11: each pointer indexed once" "1 1" "$(grep -cxF -- '- [alpha](alpha.md)' "$fix/main/$MEM/MEMORY.md") $(grep -cxF -- '- [beta](beta.md)' "$fix/main/$MEM/MEMORY.md")"
 
+# Ref form (issue #355): orchestrate fast-forwards its integration worktree
+# with `caliper-pull-main origin integrate/<feature>`. The branch has no
+# upstream configured, so the set-aside must compare against the fetched ref.
+REF="integrate/f"
+# ref_fixture <name> [union]: new_fixture, plus $REF on origin and checked out
+# in $fix/main with no upstream (as orchestrate's integration worktree is).
+ref_fixture() {
+  local fix
+  fix="$(new_fixture "$@")"
+  git -C "$fix/main" push -q origin "main:$REF" 2>/dev/null
+  git -C "$fix/main" fetch -q origin
+  git -C "$fix/main" switch -q --no-track -c "$REF" "origin/$REF"
+  git -C "$fix/other" fetch -q origin
+  git -C "$fix/other" switch -q --no-track -c "$REF" "origin/$REF"
+  echo "$fix"
+}
+# ref_commit <fix> <index line> [file body]: land a commit on origin's $REF.
+ref_commit() {
+  local fix="$1" line="$2" file="${3:-}" body="${4:-}"
+  git -C "$fix/other" pull -q --ff-only origin "$REF"
+  echo "$line" >> "$fix/other/$MEM/MEMORY.md"
+  [[ -n "$file" ]] && printf '%s\n' "$body" > "$fix/other/$MEM/$file"
+  git -C "$fix/other" add -A
+  git -C "$fix/other" commit -qm "phase: $line"
+  git -C "$fix/other" push -q origin "$REF" 2>/dev/null
+}
+
+# Test 12: a merged phase PR committed a note the integration worktree holds
+# untracked (seeded from main) and an index line it holds dirty: the ref form
+# sets the note aside, fast-forwards, and leaves the worktree clean.
+fix="$(ref_fixture t12 union)"
+ref_commit "$fix" "- [n](n.md)" n.md "the note"
+echo "the note" > "$fix/main/$MEM/n.md"
+echo "- [n](n.md)" >> "$fix/main/$MEM/MEMORY.md"
+check "t12: precondition: no upstream configured" test -z "$(git -C "$fix/main" rev-parse -q --verify '@{u}' 2>/dev/null || true)"
+out="$(run_in "$fix/main" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t12: exits 0" "0" "$rc"
+check_eq "t12: at origin's $REF tip" "$(git -C "$fix/origin.git" rev-parse "$REF")" "$(git -C "$fix/main" rev-parse HEAD)"
+check "t12: reports the removal" grep -q "REMOVED untracked .*n.md" <<<"$out"
+check_eq "t12: worktree is clean" "" "$(git -C "$fix/main" status --porcelain)"
+check_eq "t12: still on $REF" "$REF" "$(git -C "$fix/main" rev-parse --abbrev-ref HEAD)"
+check_eq "t12: main branch not touched" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse main)"
+
+# Test 13: fast-forward only. The branch diverged (a local commit) and
+# tracked memory is dirty: exit non-zero with HEAD, the edit and a set-aside
+# note all as they were, and no stash left behind.
+fix="$(ref_fixture t13)"
+ref_commit "$fix" "- [up](up.md)" n.md "the note"
+echo "local" > "$fix/main/local.txt"
+git -C "$fix/main" add local.txt
+git -C "$fix/main" commit -qm "local commit"
+echo "- [mine](mine.md)" >> "$fix/main/$MEM/MEMORY.md"
+echo "the note" > "$fix/main/$MEM/n.md"
+before="$(git -C "$fix/main" rev-parse HEAD)"
+out="$(run_in "$fix/main" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check "t13: exits non-zero on divergence" test "$rc" -ne 0
+check_eq "t13: HEAD unchanged" "$before" "$(git -C "$fix/main" rev-parse HEAD)"
+check "t13: dirty index edit intact" grep -qxF -- "- [mine](mine.md)" "$fix/main/$MEM/MEMORY.md"
+check_eq "t13: set-aside note put back" "the note" "$(cat "$fix/main/$MEM/n.md" 2>/dev/null || true)"
+check_eq "t13: no stash left behind" "" "$(git -C "$fix/main" stash list)"
+check_eq "t13: nothing left set aside" "" "$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*')"
+check "t13: says it did not fast-forward" grep -q "not fast-forwarded" <<<"$out"
+
+# Test 14: the ref form's autostash pop conflicts (no merge=union): git exits
+# 0, so the helper must not, and it names the kept stash.
+fix="$(ref_fixture t14)"
+ref_commit "$fix" "- [up](up.md)"
+echo "- [local](local.md)" >> "$fix/main/$MEM/MEMORY.md"
+out="$(run_in "$fix/main" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t14: exits 3 on an autostash conflict" "3" "$rc"
+check "t14: names the kept stash" grep -q "stash@{0}" <<<"$out"
+check_eq "t14: fast-forwarded to $REF" "$(git -C "$fix/origin.git" rev-parse "$REF")" "$(git -C "$fix/main" rev-parse HEAD)"
+
+# Test 15: the ref form de-duplicates index lines the union pop doubled.
+fix="$(ref_fixture t15 union)"
+ref_commit "$fix" "- [b](b.md)"
+ref_commit "$fix" "- [a](a.md)"
+printf -- '- [a](a.md)\n- [b](b.md)\n' >> "$fix/main/$MEM/MEMORY.md"
+check "t15: exits 0" run_in "$fix/main" "$SCRIPT" origin "$REF"
+check_eq "t15: no duplicate index lines" "" "$(grep -v '^[[:space:]]*$' "$fix/main/$MEM/MEMORY.md" | sort | uniq -d)"
+check_eq "t15: worktree is clean" "" "$(git -C "$fix/main" status --porcelain)"
+
+# Test 16: arguments. One argument, or an option-like one, is a usage error;
+# a ref the remote lacks fails before anything is touched.
+fix="$(ref_fixture t16)"
+echo "the note" > "$fix/main/$MEM/n.md"
+before="$(git -C "$fix/main" rev-parse HEAD)"
+check "t16: one argument is refused" test "$(run_in "$fix/main" "$SCRIPT" origin >/dev/null 2>&1; echo $?)" -ne 0
+check "t16: an option-like ref is refused" test "$(run_in "$fix/main" "$SCRIPT" origin --all >/dev/null 2>&1; echo $?)" -ne 0
+out="$(run_in "$fix/main" "$SCRIPT" origin integrate/missing 2>&1)" && rc=0 || rc=$?
+check "t16: a missing ref exits non-zero" test "$rc" -ne 0
+check "t16: names the ref it could not fetch" grep -q "integrate/missing" <<<"$out"
+check_eq "t16: HEAD unchanged" "$before" "$(git -C "$fix/main" rev-parse HEAD)"
+check_eq "t16: untracked note untouched" "the note" "$(cat "$fix/main/$MEM/n.md")"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

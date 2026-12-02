@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# caliper-pull-main
+# caliper-pull-main [<remote> <ref>]
 #
-# Fast-forward the current checkout (pr-merge runs it in the main checkout after
-# removing a worktree) with `git pull --rebase --autostash`, made safe for repos
-# that git-track .claude/agent-memory (issue #354). sync-agent-memory's
-# back-merges leave main's tracked memory modified and new notes untracked; a
-# plain `git pull --rebase` refuses the dirty tree.
+# Fast-forward the current checkout, made safe for repos that git-track
+# .claude/agent-memory (issue #354). sync-agent-memory's back-merges leave
+# tracked memory modified and new notes untracked; a plain pull refuses the
+# dirty tree.
+#
+#   - No arguments (pr-merge, in the main checkout after removing a worktree):
+#     `git pull --rebase --autostash` from the branch's upstream.
+#   - <remote> <ref> (orchestrate, in its integration worktree, whose branch
+#     has no upstream): fetch <ref> from <remote>, then
+#     `git merge --ff-only --autostash` onto it, so divergent local commits
+#     surface instead of being rebased (issue #355).
+#
+# Both forms:
 #
 #   - Before pulling, an untracked, non-ignored file under .claude/agent-memory
 #     is removed when the upstream adds a byte-identical copy (a note the
@@ -28,7 +36,15 @@ set -euo pipefail
 #
 # Exit: 0 pulled cleanly; non-zero otherwise, with the reason on stderr.
 
-[[ $# -eq 0 ]] || { echo "Usage: caliper-pull-main" >&2; exit 1; }
+usage() { echo "Usage: caliper-pull-main [<remote> <ref>]" >&2; exit 1; }
+REMOTE="" REF=""
+case $# in
+  0) ;;
+  2) REMOTE="$1" REF="$2"
+     # An option-like argument would be read as a fetch flag.
+     [[ -n "$REMOTE" && -n "$REF" && "$REMOTE" != -* && "$REF" != -* ]] || usage ;;
+  *) usage ;;
+esac
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -63,11 +79,25 @@ fi
 
 # Set aside with mv, not deleted, so a failed pull can put them back with their
 # mtimes intact: sync-agent-memory's copy-if-newer compares against them.
+# UPSTREAM is the commit the pull will bring in. The ref form must fetch it
+# (nothing to pull without it); the bare form skips the set-aside when the
+# fetch fails or no upstream is configured, and its pull then reports.
+UPSTREAM=""
+if [[ -n "$REF" ]]; then
+  git fetch -q "$REMOTE" "$REF" || {
+    echo "ERROR: could not fetch $REF from $REMOTE; nothing changed" >&2
+    exit 1
+  }
+  UPSTREAM="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+elif git fetch -q; then
+  UPSTREAM="$(git rev-parse -q --verify '@{u}^{commit}' 2>/dev/null)" || UPSTREAM=""
+fi
+
 removed=()
 ASIDE="$(git rev-parse --absolute-git-dir)/caliper-pull-main.$$"
-if git fetch -q && git rev-parse -q --verify '@{u}' >/dev/null; then
+if [[ -n "$UPSTREAM" ]]; then
   while IFS= read -r -d '' rel; do
-    up="$(git rev-parse -q --verify "@{u}:$rel" 2>/dev/null)" || continue
+    up="$(git rev-parse -q --verify "$UPSTREAM:$rel" 2>/dev/null)" || continue
     if [[ "$(git hash-object -- "$rel")" == "$up" ]]; then
       mkdir -p "$ASIDE/$(dirname "$rel")"
       mv -- "$rel" "$ASIDE/$rel"
@@ -89,11 +119,19 @@ done < <(git diff --name-only -z HEAD -- .claude/agent-memory)
 
 before="$(git rev-parse HEAD)"
 rc=0
-git pull --rebase --autostash || rc=$?
+if [[ -n "$REF" ]]; then
+  # The fetched commit, not a second pull: it is what the set-aside compared
+  # against, and pull.rebase config can't turn this into a rebase.
+  pull_cmd="git merge --ff-only --autostash $REMOTE/$REF"
+  git merge --ff-only --autostash "$UPSTREAM" || rc=$?
+else
+  pull_cmd="git pull --rebase --autostash"
+  git pull --rebase --autostash || rc=$?
+fi
 [[ $rc -eq 0 ]] && rm -rf -- "$ASIDE"
 
 if [[ $rc -ne 0 ]]; then
-  echo "ERROR: git pull --rebase --autostash failed (exit $rc); main checkout not fast-forwarded" >&2
+  echo "ERROR: $pull_cmd failed (exit $rc); checkout not fast-forwarded" >&2
   # A rebase that stopped partway has the upstream copies in the tree, and the
   # advised `git rebase --abort` would take them away again: keep the set-aside
   # notes whole and say where they are.
