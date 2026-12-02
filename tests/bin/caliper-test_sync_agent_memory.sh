@@ -144,7 +144,10 @@ fix="$(new_fixture t4)"
 mkdir -p "$fix/wt/.claude/agent-memory/agent-x"
 echo "persistent" > "$fix/wt/.claude/agent-memory/agent-x/persistent.md"
 "$SCRIPT" "$fix/wt"
-git -C "$fix" worktree remove "$fix/wt" --force >/dev/null
+# The real cleanup path: clear caliper's scratch, then a bare remove.
+"$REPO_ROOT/bin/clear-worktree-scratch" "$fix/wt"
+git -C "$fix" worktree remove "$fix/wt" >/dev/null
+check "t4: worktree removed" test ! -e "$fix/wt"
 check "t4: synced memory survives worktree removal" test -f "$fix/.claude/agent-memory/agent-x/persistent.md"
 
 # Test 5: no-op when run against the main repo
