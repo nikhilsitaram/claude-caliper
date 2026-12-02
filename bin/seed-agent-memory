@@ -53,15 +53,19 @@ mkdir -p "$DEST"
 # subagents have already written), and `-type f` skips the sync lock dir so it
 # never leaks into a worktree. An empty main tree copies nothing.
 #
-# Main paths git lists as unmerged (a conflicted autostash pop in
-# caliper-pull-main, issue #354) wait for the user to resolve them; seeding one
-# would copy its conflict markers into every new worktree. Asking git, not
-# grepping for markers, keeps a note that merely quotes a conflict seedable.
-unmerged="$(git -C "$MAIN_ROOT" ls-files -u -- .claude/agent-memory 2>/dev/null | cut -f2 | sort -u)" || unmerged=""
+# Path lists come from git NUL-delimited (-z), turned into lines: plain output
+# quotes non-ASCII names ("caf\303\251.md"), which would never match below.
+#
 # In a repo that commits its memory, the worktree's checkout already holds
 # HEAD's version of every tracked file: leave those alone so a fresh worktree
 # starts clean, and seed only what main has that the checkout doesn't track.
-tracked="$(git -C "$WORKTREE" ls-files -- .claude/agent-memory 2>/dev/null)" || tracked=""
+tracked="$(git -C "$WORKTREE" ls-files -z -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || tracked=""
+# Main paths git lists as unmerged (a conflicted autostash pop in
+# caliper-pull-main, issue #354) wait for the user to resolve them. A worktree
+# that tracks the file already skipped it above; this covers one whose base
+# predates the file, which would otherwise copy the conflict markers in.
+# Asking git, not grepping for markers, keeps a note that quotes one seedable.
+unmerged="$(git -C "$MAIN_ROOT" ls-files -u -z -- .claude/agent-memory 2>/dev/null | tr '\0' '\n' | cut -f2 | sort -u)" || unmerged=""
 while IFS= read -r -d '' src_file; do
   rel="${src_file#"$SRC"/}"
   dest_file="$DEST/$rel"

@@ -216,6 +216,19 @@ check_eq "tr1: tracked note stays at HEAD" "v1" "$(cat "$fix/wt/.claude/agent-me
 check_eq "tr1: tracked files clean" "" "$(git -C "$fix/wt" status --porcelain --untracked-files=no)"
 check_eq "tr1: untracked main note still seeded" "untracked in main" "$(cat "$fix/wt/.claude/agent-memory/agent-x/extra.md" 2>/dev/null || true)"
 
+# Test tr2 (tracked memory): a tracked note with a non-ASCII name (which git
+# quotes unless asked for NUL-delimited output) is left at HEAD too.
+fix="$(new_tracked_fixture tr2)"
+echo "v1" > "$fix/.claude/agent-memory/agent-x/café.md"
+git -C "$fix" add .claude
+git -C "$fix" -c commit.gpgsign=false commit -qm "accented note"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+sleep 1
+echo "v2 uncommitted in main" > "$fix/.claude/agent-memory/agent-x/café.md"
+"$SCRIPT" "$fix/wt"
+check_eq "tr2: non-ASCII tracked note stays at HEAD" "v1" "$(cat "$fix/wt/.claude/agent-memory/agent-x/café.md")"
+check_eq "tr2: tracked files clean" "" "$(git -C "$fix/wt" status --porcelain --untracked-files=no)"
+
 echo "---"
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

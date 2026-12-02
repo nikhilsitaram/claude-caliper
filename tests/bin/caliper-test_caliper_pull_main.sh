@@ -145,7 +145,7 @@ check "t5: the stash is kept" test -n "$(git -C "$fix/main" stash list)"
 # Re-run with the conflict still unresolved: refuse up front, pointing at it.
 out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 check "t5: re-run with the conflict unresolved exits non-zero" test "$rc" -ne 0
-check "t5: re-run names the unresolved conflict" grep -q "unresolved conflict from a previous pull" <<<"$out"
+check "t5: re-run names the unresolved conflict" grep -q "ERROR: unresolved conflict in" <<<"$out"
 check "t5: re-run names the kept stash" grep -q "stash@{0}" <<<"$out"
 
 # Test 6: the same conflict with merge=union resolves cleanly.
@@ -169,6 +169,26 @@ echo "- [b](b.md)" >> "$fix/main/$MEM/MEMORY.md"
 check "t6b: exits 0" run_in "$fix/main" "$SCRIPT"
 check_eq "t6b: no duplicate index lines" "" "$(grep -v '^[[:space:]]*$' "$fix/main/$MEM/MEMORY.md" | sort | uniq -d)"
 check_eq "t6b: main is clean" "" "$(git -C "$fix/main" status --porcelain)"
+
+# Test 6c: the dedupe only drops copies beyond HEAD's count: a line HEAD
+# itself repeats (a --- separator) survives, as do trailing blank lines, and
+# nothing is touched when the pull brought nothing in.
+fix="$(new_fixture t6c union)"
+git -C "$fix/main" pull -q --rebase
+printf -- '---\n' >> "$fix/main/$MEM/MEMORY.md"
+printf -- '---\n' >> "$fix/main/$MEM/MEMORY.md"
+git -C "$fix/main" commit -qam "separators"
+git -C "$fix/main" push -q origin main 2>/dev/null
+upstream_commit "$fix" "- [b](b.md)"
+upstream_commit "$fix" "- [a](a.md)"
+printf -- '- [a](a.md)\n- [b](b.md)\n\n' >> "$fix/main/$MEM/MEMORY.md"
+check "t6c: exits 0" run_in "$fix/main" "$SCRIPT"
+check_eq "t6c: HEAD's repeated separator kept" "2" "$(grep -cx -- '---' "$fix/main/$MEM/MEMORY.md")"
+check_eq "t6c: union duplicates dropped" "1" "$(grep -cxF -- '- [a](a.md)' "$fix/main/$MEM/MEMORY.md")"
+fix="$(new_fixture t6d)"
+printf -- '- [old](old.md)\n' >> "$fix/main/$MEM/MEMORY.md"
+check "t6d: exits 0 with nothing incoming" run_in "$fix/main" "$SCRIPT"
+check_eq "t6d: local repeat untouched when nothing was pulled" "2" "$(grep -cxF -- '- [old](old.md)' "$fix/main/$MEM/MEMORY.md")"
 
 # Test 7: untracked notes upstream doesn't add, and files outside agent
 # memory, are never removed.

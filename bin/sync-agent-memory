@@ -92,10 +92,12 @@ trap cleanup EXIT
 # worktree's HEAD carries nothing new, and checkout gave it a fresh mtime that
 # copy-if-newer would prefer over main's uncommitted edits: skip it. Committed
 # notes reach main through the merge. --no-renames lists both sides of a rename.
-tracked="$(git -C "$WORKTREE" ls-files -- .claude/agent-memory 2>/dev/null)" || tracked=""
+# NUL-delimited (-z) lists: plain output quotes non-ASCII names, which would
+# never match the paths below.
+tracked="$(git -C "$WORKTREE" ls-files -z -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || tracked=""
 changed=""
 if [[ -n "$tracked" ]]; then
-  changed="$(git -C "$WORKTREE" diff --no-renames --name-only HEAD -- .claude/agent-memory 2>/dev/null)" || changed=""
+  changed="$(git -C "$WORKTREE" diff --no-renames --name-only -z HEAD -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || changed=""
 fi
 
 # Skip our own control paths (lock dir, tmp files) so they never round-trip into

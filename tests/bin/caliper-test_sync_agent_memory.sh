@@ -285,6 +285,18 @@ check_eq "tr2: changed tracked note synced" "v2 from the worktree" "$(cat "$fix/
 check_eq "tr2: new untracked note synced" "new" "$(cat "$fix/.claude/agent-memory/agent-x/new.md" 2>/dev/null || true)"
 check_eq "tr2: unchanged index adds nothing" "# Index" "$(cat "$fix/.claude/agent-memory/agent-x/MEMORY.md")"
 
+# Test tr3 (tracked memory): the tr1 guarantee holds for a non-ASCII name.
+fix="$(new_tracked_fixture tr3)"
+echo "v1" > "$fix/.claude/agent-memory/agent-x/café.md"
+git -C "$fix" add .claude
+git -C "$fix" -c commit.gpgsign=false commit -qm "accented note"
+sleep 1
+echo "v2 uncommitted in main" > "$fix/.claude/agent-memory/agent-x/café.md"
+sleep 1
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+"$SCRIPT" "$fix/wt"
+check_eq "tr3: main's uncommitted edit survives (non-ASCII name)" "v2 uncommitted in main" "$(cat "$fix/.claude/agent-memory/agent-x/café.md")"
+
 echo "---"
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]
