@@ -36,6 +36,8 @@ check_eq() {
 
 MEM=".claude/agent-memory/agent-x"
 
+mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1"; }
+
 # $fix/origin.git (bare), $fix/main (the main checkout under test, tracking
 # origin/main) and $fix/other (where "merged PRs" land). Memory is tracked.
 # With "union", MEMORY.md gets the merge=union attribute.
@@ -122,9 +124,12 @@ git -C "$fix/other" commit -qm "two notes"
 git -C "$fix/other" push -q origin main 2>/dev/null
 printf 'same\n' > "$fix/main/$MEM/same.md"
 printf 'mine\n' > "$fix/main/$MEM/diff.md"
+touch -t 202001010000 "$fix/main/$MEM/same.md"
 out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 check "t4: exits non-zero" test "$rc" -ne 0
 check_eq "t4: identical note restored" "same" "$(cat "$fix/main/$MEM/same.md" 2>/dev/null || true)"
+check_eq "t4: restored note keeps its mtime" "$(touch -t 202001010000 "$TMPDIR_BASE/ref" && mtime "$TMPDIR_BASE/ref")" "$(mtime "$fix/main/$MEM/same.md")"
+check_eq "t4: nothing left set aside" "" "$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*')"
 check_eq "t4: differing note intact" "mine" "$(cat "$fix/main/$MEM/diff.md")"
 
 # Test 5: different lines appended on both sides, no merge=union: the

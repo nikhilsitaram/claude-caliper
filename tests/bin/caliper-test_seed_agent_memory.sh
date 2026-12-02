@@ -163,19 +163,28 @@ else
   echo "PASS: t8: errors without arg"; pass=$((pass + 1))
 fi
 
-# Test 11: a main file left with conflict markers (an autostash pop that
-# conflicted, issue #354) is not seeded, so the markers can't spread; the rest
-# still is, and a markdown setext underline alone isn't mistaken for one.
+# Test 11: a main file git lists as unmerged (an autostash pop that
+# conflicted, issue #354) is not seeded, so its markers can't spread; the rest
+# still is, including a note that merely quotes conflict markers.
 fix="$(new_fixture t11)"
 seed_main "$fix"
-printf '# Index\n<<<<<<< Updated upstream\n- [a](a.md)\n=======\n- [b](b.md)\n>>>>>>> Stashed changes\n' > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
-printf 'Title\n=======\nbody\n' > "$fix/.claude/agent-memory/agent-x/setext.md"
+git -C "$fix" add .claude/agent-memory/agent-x/MEMORY.md
+git -C "$fix" -c commit.gpgsign=false commit -qm "track index"
+git -C "$fix" checkout -q -b side
+echo "- [side](side.md)" >> "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+git -C "$fix" -c commit.gpgsign=false commit -qam "side"
+git -C "$fix" checkout -q main
+echo "- [main](main.md)" >> "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+git -C "$fix" -c commit.gpgsign=false commit -qam "main"
+git -C "$fix" merge -q side >/dev/null 2>&1 || true
+printf 'Gotcha: a conflict looks like\n<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n' > "$fix/.claude/agent-memory/agent-x/quoted.md"
+check "t11: precondition: main's index is unmerged" test -n "$(git -C "$fix" ls-files -u)"
 err="$("$SCRIPT" "$fix/wt" 2>&1)" && rc=0 || rc=$?
 check_eq "t11: still exits 0" "0" "$rc"
 check "t11: conflicted MEMORY.md not seeded" test ! -e "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
 check "t11: warns, naming the file" grep -q "agent-x/MEMORY.md" <<<"$err"
 check "t11: other memory still seeded" test -f "$fix/wt/.claude/agent-memory/agent-x/prior.md"
-check "t11: setext heading file seeded" test -f "$fix/wt/.claude/agent-memory/agent-x/setext.md"
+check "t11: note quoting conflict markers still seeded" test -f "$fix/wt/.claude/agent-memory/agent-x/quoted.md"
 
 echo "---"
 echo "Passed: $pass, Failed: $fail"

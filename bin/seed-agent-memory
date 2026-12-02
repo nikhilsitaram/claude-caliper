@@ -52,6 +52,12 @@ mkdir -p "$DEST"
 # newer worktree copy (safe if seed is ever re-run over a worktree whose
 # subagents have already written), and `-type f` skips the sync lock dir so it
 # never leaks into a worktree. An empty main tree copies nothing.
+#
+# Main paths git lists as unmerged (a conflicted autostash pop in
+# caliper-pull-main, issue #354) wait for the user to resolve them; seeding one
+# would copy its conflict markers into every new worktree. Asking git, not
+# grepping for markers, keeps a note that merely quotes a conflict seedable.
+unmerged="$(git -C "$MAIN_ROOT" ls-files -u -- .claude/agent-memory 2>/dev/null | cut -f2 | sort -u)" || unmerged=""
 while IFS= read -r -d '' src_file; do
   rel="${src_file#"$SRC"/}"
   dest_file="$DEST/$rel"
@@ -64,11 +70,8 @@ while IFS= read -r -d '' src_file; do
     continue
   fi
   if [[ ! -e "$dest_file" || "$src_file" -nt "$dest_file" ]]; then
-    # A main file left with conflict markers (caliper-pull-main's autostash pop
-    # conflicted, issue #354) waits for the user to resolve it; seeding it would
-    # copy the markers into every new worktree.
-    if grep -q '^<<<<<<< ' "$src_file" && grep -q '^>>>>>>> ' "$src_file"; then
-      echo "WARN: not seeding $SRC/$rel: it has unresolved conflict markers" >&2
+    if [[ -n "$unmerged" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$unmerged"; then
+      echo "WARN: not seeding $SRC/$rel: it has an unresolved merge conflict" >&2
       continue
     fi
     mkdir -p "$(dirname "$dest_file")"
