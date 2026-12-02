@@ -19,12 +19,42 @@ set -euo pipefail
 #     MEMORY.md without a merge=union attribute). git exits 0 there and keeps
 #     the stash; this exits non-zero, naming the stash and the files, and
 #     leaves the conflict for the user rather than guessing a resolution.
+#   - A conflict or stopped rebase an earlier run left behind is refused up
+#     front with a pointer to it, not retried into a generic pull error.
 #
 # Exit: 0 pulled cleanly; non-zero otherwise, with the reason on stderr.
 
 [[ $# -eq 0 ]] || { echo "Usage: caliper-pull-main" >&2; exit 1; }
 
 cd "$(git rev-parse --show-toplevel)"
+
+autostash_ref() {
+  git stash list --format='%gd %gs' | awk '$2 == "autostash" { print $1; exit }'
+}
+
+rebase_hint() {
+  local d
+  for d in rebase-merge rebase-apply; do
+    if [[ -d "$(git rev-parse --path-format=absolute --git-path "$d")" ]]; then
+      echo "A rebase is in progress (local commits on this branch?): finish it, or run git rebase --abort, which restores autostashed changes." >&2
+      return 0
+    fi
+  done
+  return 1
+}
+
+# A state an earlier pull left behind: say so rather than letting the pull
+# fail with a generic error.
+if rebase_hint; then
+  echo "ERROR: not pulling until that rebase is resolved" >&2
+  exit 1
+fi
+if [[ -n "$(git ls-files -u)" ]]; then
+  echo "ERROR: unresolved conflict from a previous pull in:" >&2
+  git diff --name-only --diff-filter=U | sed 's/^/  /' >&2
+  echo "Resolve the files, then drop $(autostash_ref || true) (the kept autostash)." >&2
+  exit 3
+fi
 
 removed=()
 if git fetch -q && git rev-parse -q --verify '@{u}' >/dev/null; then
@@ -49,12 +79,13 @@ if [[ $rc -ne 0 ]]; then
     done
   fi
   echo "ERROR: git pull --rebase --autostash failed (exit $rc); main checkout not fast-forwarded" >&2
+  rebase_hint || true
   exit "$rc"
 fi
 
 conflicted="$(git diff --name-only --diff-filter=U)"
 if [[ -n "$conflicted" ]]; then
-  stash="$(git stash list --format='%gd %gs' | awk '$2 == "autostash" { print $1; exit }')"
+  stash="$(autostash_ref)"
   echo "ERROR: the pull landed, but re-applying local changes conflicted in:" >&2
   sed 's/^/  /' <<<"$conflicted" >&2
   echo "Local changes are kept in ${stash:-the stash}; resolve the files, then drop it." >&2

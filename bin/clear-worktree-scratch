@@ -13,7 +13,7 @@ set -euo pipefail
 # including a draft dir caliper-draft has made self-ignoring — never block a
 # remove. In repos that commit their memory, tracked memory files with
 # uncommitted changes (seed and the back-merge modify them) are restored to the
-# worktree's HEAD once the sync has persisted them to main (issue #354); memory
+# worktree's HEAD once the sync has merged them into main (issue #354); memory
 # the branch committed keeps its commit. Removing the worktree is left to the
 # caller.
 #
@@ -59,7 +59,8 @@ fi
 }
 
 # Tracked memory with uncommitted changes (staged, unstaged, deleted, or staged
-# new) goes back to the worktree's HEAD: the sync just persisted it to main.
+# new) goes back to the worktree's HEAD: the sync just merged it into main,
+# under its policy (copy-if-newer, so a newer main copy wins).
 # Before the untracked sweep, so a path this only unstages still gets deleted.
 dirty=()
 while IFS= read -r -d '' rel; do

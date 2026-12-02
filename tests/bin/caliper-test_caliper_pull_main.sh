@@ -137,6 +137,11 @@ check "t5: exits non-zero on an autostash conflict" test "$rc" -ne 0
 check "t5: names the kept stash" grep -q "stash@{0}" <<<"$out"
 check "t5: names the conflicted file" grep -q "$MEM/MEMORY.md" <<<"$out"
 check "t5: the stash is kept" test -n "$(git -C "$fix/main" stash list)"
+# Re-run with the conflict still unresolved: refuse up front, pointing at it.
+out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
+check "t5: re-run with the conflict unresolved exits non-zero" test "$rc" -ne 0
+check "t5: re-run names the unresolved conflict" grep -q "unresolved conflict from a previous pull" <<<"$out"
+check "t5: re-run names the kept stash" grep -q "stash@{0}" <<<"$out"
 
 # Test 6: the same conflict with merge=union resolves cleanly.
 fix="$(new_fixture t6 union)"
@@ -166,6 +171,42 @@ check_eq "t7: local-only note untouched" "local only" "$(cat "$fix/main/$MEM/loc
 # Test 8: nothing incoming, nothing dirty: a no-op success.
 fix="$(new_fixture t8)"
 check "t8: exits 0 when already up to date" run_in "$fix/main" "$SCRIPT"
+
+# Test 9: a rebase stopped partway (main has its own commit) is refused up
+# front with a pointer to finish or abort it.
+fix="$(new_fixture t9)"
+upstream_commit "$fix" "- [up](up.md)"
+echo "- [mine](mine.md)" >> "$fix/main/$MEM/MEMORY.md"
+git -C "$fix/main" commit -qam "local commit on main"
+run_in "$fix/main" git pull -q --rebase >/dev/null 2>&1 || true
+check "t9: precondition: a rebase is in progress" test -d "$(git -C "$fix/main" rev-parse --path-format=absolute --git-path rebase-merge)"
+out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
+check "t9: exits non-zero" test "$rc" -ne 0
+check "t9: points at the in-progress rebase" grep -q "rebase --abort" <<<"$out"
+
+# Test 10: the whole chain with the real producers. A worktree's subagent
+# indexes a note; sync, clear and a bare remove persist it into main (dirty
+# tracked index + untracked note); upstream lands a different index line; the
+# pull's autostash conflicts (no merge=union) and exits non-zero; a fresh
+# worktree still gets a marker-free index (its checkout's tracked copy, which
+# seed never overwrites; seed's own t11 covers the untracked-repo warning).
+fix="$(new_fixture t10)"
+git -C "$fix/main" worktree add -q "$fix/main/wt" -b pane
+"$REPO_ROOT/bin/seed-agent-memory" "$fix/main/wt"
+echo "lesson" > "$fix/main/wt/$MEM/lesson.md"
+echo "- [lesson](lesson.md)" >> "$fix/main/wt/$MEM/MEMORY.md"
+check "t10: clear-worktree-scratch succeeds" run_in "$fix/main" "$REPO_ROOT/bin/clear-worktree-scratch" "$fix/main/wt"
+check "t10: bare worktree remove succeeds" git -C "$fix/main" worktree remove "$fix/main/wt"
+check "t10: main's index got the worktree's line" grep -qxF -- "- [lesson](lesson.md)" "$fix/main/$MEM/MEMORY.md"
+upstream_commit "$fix" "- [other](other.md)"
+out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
+check_eq "t10: pull exits 3 on the autostash conflict" "3" "$rc"
+check_eq "t10: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
+git -C "$fix/main" worktree add -q "$fix/main/wt2" -b pane2 2>/dev/null
+check "t10: seed into a fresh worktree succeeds" "$REPO_ROOT/bin/seed-agent-memory" "$fix/main/wt2"
+check_eq "t10: fresh worktree's index is the committed one" "$(git -C "$fix/main" show HEAD:"$MEM/MEMORY.md")" "$(cat "$fix/main/wt2/$MEM/MEMORY.md")"
+check "t10: fresh worktree's index has no markers" bash -c "! grep -q '^<<<<<<< ' '$fix/main/wt2/$MEM/MEMORY.md'"
+check "t10: the untracked note is still seeded" test -f "$fix/main/wt2/$MEM/lesson.md"
 
 echo ""
 echo "Passed: $pass, Failed: $fail"

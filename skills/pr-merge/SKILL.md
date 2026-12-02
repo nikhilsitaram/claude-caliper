@@ -130,12 +130,12 @@ git worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} $0=="branch r
 No output: already gone. Otherwise remove the printed path.
 
 **Leave and remove the current worktree** (used below) — first match wins:
-- Nested phase worktree (`…/<feature>/.claude/worktrees/phase-X`): skip `ExitWorktree` (the session belongs to the integration worktree, which orchestrate keeps using): `cd` there as its own Bash call, confirm with `pwd` in the next that the cwd left `$WORKTREE_PATH` (if not, stop and report), then remove it, and skip the main pull below — orchestrate fast-forwards integrate in 7d.
+- Nested phase worktree (`…/<feature>/.claude/worktrees/phase-X`): skip `ExitWorktree` (the session belongs to the integration worktree, which orchestrate keeps using): `cd` there as its own Bash call, confirm with `pwd` in the next that the cwd left `$WORKTREE_PATH` (if not, stop and report), then remove it, and skip `caliper-pull-main` in the main pull below — orchestrate fast-forwards integrate in 7d.
 - Otherwise `ExitWorktree` with `action: "remove"`, `discard_changes: true` (the PR merged, so local commits are safe to discard).
   - Refused as not owner (design/implement enter worktrees by `path`): `ExitWorktree` with `action: "keep"` lifts isolation and returns to the main checkout; then remove `$WORKTREE_PATH`.
   - No-op (no worktree session): move the session off the worktree *before* deleting it. Run `cd <MAIN_REPO> && pwd` as its own Bash call (no git in it), with literal paths. A successful `cd` to a directory inside the session's working directories carries over to the next call; with no worktree session the main checkout is one. Continue only if that call succeeded and the next call's cwd is `<MAIN_REPO>`: then run `git worktree remove <WORKTREE_PATH>`. If the `cd` failed or didn't stick, stop the cleanup chain and report both paths. Removing the directory the session is sitting in leaves every later call in a deleted cwd, and safety hooks then refuse all tools until a restart. Don't swap in `git -C <MAIN_REPO> worktree remove …` to avoid the `cd`: that deletes the worktree while the session is still inside it. A separate `cd` call also satisfies setups that forbid `cd … && git …` in one command.
 
-**Main pull** (below): `git worktree prune && caliper-pull-main; git remote prune origin`. `caliper-pull-main` is `git pull --rebase --autostash`, safe when the repo tracks agent memory that back-merges leave dirty. A non-zero exit is report-and-continue, not a cleanup failure: any worktree is already removed. Relay its message, which names a kept stash or a file blocking the pull.
+**Main pull** (below): `git worktree prune`, then `caliper-pull-main` as its own Bash call, then `git remote prune origin`. `caliper-pull-main` is `git pull --rebase --autostash`, safe when the repo tracks agent memory that back-merges leave dirty. Its non-zero exit is report-and-continue, not a cleanup failure: any worktree is already removed. Relay its message, which names a kept stash or a file blocking the pull.
 
 **Integration branch** (`IS_INTEGRATION=true`):
 1. Remove remaining phase worktrees (the lookup above, per `phase-X`) — nested ones sit inside the integration worktree, so they go first
@@ -151,7 +151,7 @@ No output: already gone. Otherwise remove the printed path.
   2. Delete `$BRANCH_NAME` (gh-verified)
   3. Main pull
 
-**No worktree:** `git checkout <DEFAULT_BRANCH>`, the main pull, then delete `$BRANCH_NAME` (gh-verified).
+**No worktree:** `git checkout <DEFAULT_BRANCH>`; only if it succeeds, the main pull, then delete `$BRANCH_NAME` (gh-verified).
 
 ### Step 4: Summary
 
