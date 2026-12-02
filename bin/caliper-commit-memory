@@ -26,8 +26,8 @@ set -euo pipefail
 #     target, a path the target holds untracked is left out: seed copied main's untracked notes into
 #     both worktrees, and committing one would make the merge abort ("untracked
 #     working tree files would be overwritten"). The target's copy ships with
-#     its own PR instead; where the task's copy differs, it replaces the
-#     target's, so that PR carries the edit, not a stale copy.
+#     its own PR instead; where the task's copy is newer (an edit), it
+#     replaces the target's, so that PR carries the edit, not a stale copy.
 #   - Only paths under .claude/agent-memory go in the commit; anything else
 #     left in the worktree, staged or not, stays as it was.
 #
@@ -88,7 +88,9 @@ held=""
 git -C "$WORKTREE" add -u -- "$MEMDIR"
 while IFS= read -r -d '' rel; do
   if [[ -n "$held" ]] && grep -qxF -- "$rel" <<<"$held"; then
-    if ! cmp -s "$WORKTREE/$rel" "$TARGET/$rel"; then
+    # Newer, not merely different: seed's cp -p keeps the original mtime, so
+    # a sibling task's unedited copy never replaces an edit already copied.
+    if [[ "$WORKTREE/$rel" -nt "$TARGET/$rel" ]] && ! cmp -s "$WORKTREE/$rel" "$TARGET/$rel"; then
       cp -p "$WORKTREE/$rel" "$TARGET/$rel"
       echo "UPDATED untracked $TARGET/$rel with this worktree's copy"
     fi

@@ -222,6 +222,8 @@ check_eq "t8: phase worktree keeps its straggler copy" "straggler" "$(cat "$phas
 # phase PR ships the edit rather than the stale copy.
 fix="$(new_fixture t9 tracked union)"
 echo "straggler" > "$fix/$MEM/s.md"
+# An older seed, as in practice: bash 3.2's -nt compares whole seconds.
+touch -t 202001010000 "$fix/$MEM/s.md"
 phase="$fix/.claude/worktrees/phase-a"
 "$SEED" "$phase"
 task "$fix" a1 alpha
@@ -312,6 +314,24 @@ task "$fix" a1 alpha
 phase="$fix/.claude/worktrees/phase-a"
 out="$("$SCRIPT" "$phase/.claude/worktrees/a1" "chore(a1): agent memory" "$phase" 2>&1)"
 check "t13: no warning with merge=union" test -z "$(grep WARN <<<"$out" || true)"
+
+# Test 14: two tasks both seeded with a straggler the phase worktree holds
+# untracked; a1 edits it, a2 doesn't. Finishing a1 then a2, the phase keeps
+# a1's edit: a2's unedited seed copy isn't newer, so it doesn't replace it.
+fix="$(new_fixture t14 tracked union)"
+echo "seed original" > "$fix/$MEM/s.md"
+touch -t 202001010000 "$fix/$MEM/s.md"
+phase="$fix/.claude/worktrees/phase-a"
+"$SEED" "$phase"
+task "$fix" a1 alpha
+task "$fix" a2 beta
+echo "edited by a1" > "$phase/.claude/worktrees/a1/$MEM/s.md"
+finish "$fix" a1 && rc=0 || rc=$?
+check_eq "t14: a1 finishes" "0" "$rc"
+check_eq "t14: phase holds a1's edit" "edited by a1" "$(cat "$phase/$MEM/s.md")"
+finish "$fix" a2 && rc=0 || rc=$?
+check_eq "t14: a2 finishes" "0" "$rc"
+check_eq "t14: a2's unedited copy didn't replace the edit" "edited by a1" "$(cat "$phase/$MEM/s.md")"
 
 echo ""
 echo "Passed: $pass, Failed: $fail"

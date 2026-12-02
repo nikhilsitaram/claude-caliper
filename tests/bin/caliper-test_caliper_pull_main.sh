@@ -411,6 +411,34 @@ check "t16: names the ref it could not fetch" grep -q "integrate/missing" <<<"$o
 check_eq "t16: HEAD unchanged" "$before" "$(git -C "$fix/main" rev-parse HEAD)"
 check_eq "t16: untracked note untouched" "the note" "$(cat "$fix/main/$MEM/n.md")"
 
+# Test 17: the integration worktree is a linked worktree seeded with main's
+# notes before the phase began; the merged phase PR commits a newer version
+# of one. The ref form syncs the seeded copy back to main, sets it aside
+# though it differs, and fast-forwards. In a plain checkout (t17b) the same
+# differing copy may be the only one, so it still blocks the pull.
+fix="$(new_fixture t17 union)"
+git -C "$fix/main" push -q origin "main:$REF" 2>/dev/null
+git -C "$fix/main" fetch -q origin
+INT="$fix/main/.claude/worktrees/feat"
+git -C "$fix/main" worktree add -q --no-track -b "$REF" "$INT" "origin/$REF"
+git -C "$fix/other" fetch -q origin
+git -C "$fix/other" switch -q --no-track -c "$REF" "origin/$REF"
+echo "seeded" > "$fix/main/$MEM/s.md"
+cp -p "$fix/main/$MEM/s.md" "$INT/$MEM/s.md"
+ref_commit "$fix" "- [s](s.md)" s.md "edited by a task"
+out="$(run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t17: exits 0" "0" "$rc"
+check_eq "t17: at origin's $REF tip" "$(git -C "$fix/origin.git" rev-parse "$REF")" "$(git -C "$INT" rev-parse HEAD)"
+check "t17: reports the differing copy set aside" grep -q "REMOVED untracked .*s.md (differs" <<<"$out"
+check_eq "t17: worktree is clean" "" "$(git -C "$INT" status --porcelain)"
+check_eq "t17: main's copy untouched" "seeded" "$(cat "$fix/main/$MEM/s.md")"
+fix="$(ref_fixture t17b)"
+ref_commit "$fix" "- [s](s.md)" s.md "edited by a task"
+echo "seeded" > "$fix/main/$MEM/s.md"
+out="$(run_in "$fix/main" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check "t17b: a plain checkout's differing copy blocks the pull" test "$rc" -ne 0
+check_eq "t17b: the copy is untouched" "seeded" "$(cat "$fix/main/$MEM/s.md")"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

@@ -59,6 +59,8 @@ fi
   exit 1
 }
 
+# orchestrate's dispatch-subagents.md (Resuming In-Flight Tasks) excludes
+# these same paths from its uncommitted-changes check: change both together.
 while IFS= read -r -d '' rel; do
   rm -f -- "$WORKTREE/$rel"
 done < <(git -C "$WORKTREE" ls-files -z -o --exclude-standard -- \

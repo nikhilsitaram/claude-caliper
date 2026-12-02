@@ -22,7 +22,9 @@ set -euo pipefail
 #     back-merge dropped here that the merged PR also committed); otherwise git
 #     aborts with "untracked working tree files would be overwritten". A file
 #     that differs is left alone: it may be the only copy, so the pull aborts
-#     and the caller reports. If the pull fails, removed files are put back,
+#     and the caller reports. The ref form in a linked worktree syncs memory
+#     to the main checkout first, so there a differing copy is set aside too.
+#     If the pull fails, removed files are put back,
 #     unless its rebase stopped partway: then they stay set aside, named.
 #   - After pulling, unmerged paths mean the autostash pop conflicted (e.g.
 #     MEMORY.md without a merge=union attribute). git exits 0 there and keeps
@@ -93,17 +95,39 @@ elif git fetch -q; then
   UPSTREAM="$(git rev-parse -q --verify '@{u}^{commit}' 2>/dev/null)" || UPSTREAM=""
 fi
 
+# In a linked worktree (orchestrate's integration worktree, via the ref
+# form), untracked memory is a seeded copy of the main checkout's. Sync it
+# back first; then a copy that differs from the incoming one is no longer the
+# only copy, and it is set aside too rather than blocking the pull (a phase PR
+# may commit a newer version of a note seeded before the phase began).
+synced=0
+if [[ -n "$REF" ]]; then
+  { read -r git_dir; read -r common_dir; } < <(git rev-parse --path-format=absolute --git-dir --git-common-dir)
+  if [[ "$git_dir" != "$common_dir" ]]; then
+    "$(dirname "$0")/sync-agent-memory" "$PWD" || {
+      echo "ERROR: sync-agent-memory failed; nothing changed" >&2
+      exit 1
+    }
+    synced=1
+  fi
+fi
+
 removed=()
 ASIDE="$(git rev-parse --absolute-git-dir)/caliper-pull-main.$$"
 if [[ -n "$UPSTREAM" ]]; then
   while IFS= read -r -d '' rel; do
     up="$(git rev-parse -q --verify "$UPSTREAM:$rel" 2>/dev/null)" || continue
     if [[ "$(git hash-object -- "$rel")" == "$up" ]]; then
-      mkdir -p "$ASIDE/$(dirname "$rel")"
-      mv -- "$rel" "$ASIDE/$rel"
-      removed+=("$rel")
-      echo "REMOVED untracked $rel (identical to the incoming copy)"
+      why="identical to the incoming copy"
+    elif [[ $synced -eq 1 ]]; then
+      why="differs from the incoming copy; synced to the main checkout first"
+    else
+      continue
     fi
+    mkdir -p "$ASIDE/$(dirname "$rel")"
+    mv -- "$rel" "$ASIDE/$rel"
+    removed+=("$rel")
+    echo "REMOVED untracked $rel ($why)"
   done < <(git ls-files -z -o --exclude-standard -- .claude/agent-memory)
 fi
 
