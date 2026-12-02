@@ -122,6 +122,19 @@ printf '# Memory Index\n\n- [One](one.md) — a\n- [Dup](dup.md) — d\n- [Dup](
 dup_count="$(grep -c 'Dup](dup.md)' "$fix/.claude/agent-memory/agent-x/MEMORY.md" 2>/dev/null || echo 0)"
 check_eq "t2e: duplicated worktree line appended once" "1" "$dup_count"
 
+# Test 2g: a lock left by a crashed holder (>30s old) is stolen and the sync
+# goes through, on GNU stat (Linux) as well as BSD stat (macOS).
+fix="$(new_fixture t2g)"
+mkdir -p "$fix/.claude/agent-memory/.sync.lock.d" "$fix/wt/.claude/agent-memory/agent-x"
+touch -t 202001010000 "$fix/.claude/agent-memory/.sync.lock.d"
+echo "after steal" > "$fix/wt/.claude/agent-memory/agent-x/stolen.md"
+if AGENT_MEMORY_LOCK_TRIES=3 "$SCRIPT" "$fix/wt" 2>/dev/null; then
+  echo "PASS: t2g: stale lock stolen, sync succeeds"; pass=$((pass + 1))
+else
+  echo "FAIL: t2g: stale lock stolen, sync succeeds"; fail=$((fail + 1))
+fi
+check_eq "t2g: memory merged after the steal" "after steal" "$(cat "$fix/.claude/agent-memory/agent-x/stolen.md" 2>/dev/null || true)"
+
 # Test 2f: lock held by a fresh (non-stale) holder -> sync skips (fail-closed),
 # leaving the worktree's memory unmerged rather than racing the merge.
 fix="$(new_fixture t2f)"

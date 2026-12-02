@@ -53,7 +53,8 @@ mkdir -p "$DEST"
 # --- portable lock (mkdir is atomic on POSIX filesystems) ------------------
 LOCK="$DEST/.sync.lock.d"
 lock_mtime() {
-  stat -f %m "$LOCK" 2>/dev/null || stat -c %Y "$LOCK" 2>/dev/null || echo 0
+  # GNU first: on Linux `stat -f` means --file-system and prints junk, not a failure.
+  stat -c %Y "$LOCK" 2>/dev/null || stat -f %m "$LOCK" 2>/dev/null || echo 0
 }
 # Retry count is env-overridable so tests can fail fast; default ~10s (100 * 0.1s).
 locked=0
