@@ -420,7 +420,7 @@ Lead (orchestrator) ──dispatches──▶ Task Implementer Subagents (1 per 
 ```
 
 - **Phases start when their dependencies merge.** A phase waits until every phase in its `depends_on` is merged, so it sees their code; phases that don't depend on each other run side by side, and their PRs merge in letter order.
-- **Tasks within a phase execute in parallel.** Each task gets its own subagent with an auto-provisioned git worktree. File-set isolation (no two tasks in the same phase touch the same files unless `depends_on` orders them) eliminates merge conflicts.
+- **Tasks within a phase execute in parallel.** Each task gets its own subagent with an auto-provisioned git worktree. File-set isolation (no two tasks in the same phase touch the same files unless `depends_on` orders them) eliminates merge conflicts. (A repo that commits its agent memory also needs the `merge=union` line in the FAQ, since every task may add to the index.)
 - **One review per phase.** After a phase's tasks merge, a single implementation-review subagent reads the integrated diff — tasks are not reviewed individually.
 
 ### Task Lifecycle
@@ -539,7 +539,7 @@ When the PR lands, pr-merge pulls main with `--autostash` (orchestrate fast-forw
 - An untracked note in main that differs from the incoming copy aborts the pull. It's left for you.
 - A memory file whose merge conflicts on the pull. pr-merge leaves it, and the kept stash, for you to resolve.
 
-If sessions run in parallel, add this line to `.gitattributes`. Without it, two sessions' index edits conflict on nearly every merge, and pr-merge stops on each one. With it, they union-merge:
+If sessions run in parallel, or orchestrate runs tasks in parallel, add this line to `.gitattributes`. Without it, two sessions' index edits conflict on nearly every merge, and pr-merge stops on each one. With it, they union-merge:
 
 ```gitattributes
 .claude/agent-memory/**/MEMORY.md merge=union

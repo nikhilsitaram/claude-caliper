@@ -46,6 +46,8 @@ usage() {
 # worktree_root <path>: print the path's resolved worktree root, or fail if
 # the path isn't one (a stray directory inside a worktree resolves to the
 # worktree containing it). Own line for TOP so set -e stops on a non-repo.
+# This and the main-checkout refusal below mirror clear-worktree-scratch's
+# guards: change both together.
 worktree_root() {
   [[ -d "$1" ]] || { echo "ERROR: worktree path does not exist: $1" >&2; return 1; }
   local top root
@@ -100,3 +102,14 @@ git -C "$WORKTREE" diff --cached --quiet -- "$MEMDIR" && exit 0
 git -C "$WORKTREE" commit -q -m "$SUBJECT" -- "$MEMDIR"
 echo "COMMITTED agent memory in $WORKTREE:"
 git -C "$WORKTREE" show --name-only --format= HEAD | sed 's/^/  /'
+
+# Parallel tasks each append to the index; without merge=union the second
+# one's merge conflicts on it. Say so here, before the merge stops on it.
+while IFS= read -r -d '' rel; do
+  [[ "$(basename "$rel")" == "MEMORY.md" ]] || continue
+  if ! git -C "$WORKTREE" check-attr merge -- "$rel" | grep -q ': merge: union$'; then
+    echo "WARN: $rel has no merge=union attribute, so parallel branches' index edits conflict when they merge; add to .gitattributes:" >&2
+    echo "  .claude/agent-memory/**/MEMORY.md merge=union" >&2
+    break
+  fi
+done < <(git -C "$WORKTREE" show --name-only -z --format= HEAD)

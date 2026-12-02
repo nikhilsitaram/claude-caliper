@@ -38,6 +38,8 @@ WORKTREE="$(cd "$TOP" && pwd -P)"
 
 # Only a worktree root: a stray directory inside a worktree would otherwise
 # resolve to the worktree containing it and clear that one instead.
+# caliper-commit-memory mirrors this guard and the main-checkout refusal
+# below: change both together.
 if [[ "$(cd "$1" && pwd -P)" != "$WORKTREE" ]]; then
   echo "ERROR: not a worktree root: $1" >&2
   exit 1

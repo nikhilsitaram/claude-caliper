@@ -122,7 +122,7 @@ rc=0
 if [[ -n "$REF" ]]; then
   # The fetched commit, not a second pull: it is what the set-aside compared
   # against, and pull.rebase config can't turn this into a rebase.
-  pull_cmd="git merge --ff-only --autostash $REMOTE/$REF"
+  pull_cmd="git merge --ff-only --autostash $UPSTREAM (fetched $REF from $REMOTE)"
   git merge --ff-only --autostash "$UPSTREAM" || rc=$?
 else
   pull_cmd="git pull --rebase --autostash"

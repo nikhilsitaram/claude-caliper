@@ -293,6 +293,26 @@ check "t12: B now sits on integrate" git -C "$b" merge-base --is-ancestor integr
 check_eq "t12: B is clean" "" "$(git -C "$b" status --porcelain)"
 check_eq "t12: straggler content intact" "straggler" "$(cat "$b/$MEM/s.md")"
 
+# Test 13: without merge=union, two tasks' index lines conflict when the
+# second merges into the phase. The memory commit warns, naming the fix,
+# before the merge stops; with the attribute it stays quiet.
+fix="$(new_fixture t13 tracked)"
+task "$fix" a1 alpha
+task "$fix" a2 beta
+phase="$fix/.claude/worktrees/phase-a"
+out="$("$SCRIPT" "$phase/.claude/worktrees/a1" "chore(a1): agent memory" "$phase" 2>&1)" && rc=0 || rc=$?
+check_eq "t13: still commits" "0" "$rc"
+check "t13: warns that merge=union is missing" grep -q "WARN: .*MEMORY.md has no merge=union" <<<"$out"
+check "t13: names the .gitattributes line" grep -qF '.claude/agent-memory/**/MEMORY.md merge=union' <<<"$out"
+"$SCRIPT" "$phase/.claude/worktrees/a2" "chore(a2): agent memory" "$phase" >/dev/null 2>&1
+git -C "$phase" merge -q --no-edit a1 >/dev/null 2>&1
+check "t13: the second task's merge conflicts on the index, as warned" test "$(git -C "$phase" merge -q --no-edit a2 >/dev/null 2>&1; echo $?)" -ne 0
+fix="$(new_fixture t13u tracked union)"
+task "$fix" a1 alpha
+phase="$fix/.claude/worktrees/phase-a"
+out="$("$SCRIPT" "$phase/.claude/worktrees/a1" "chore(a1): agent memory" "$phase" 2>&1)"
+check "t13: no warning with merge=union" test -z "$(grep WARN <<<"$out" || true)"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]
