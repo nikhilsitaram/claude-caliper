@@ -163,6 +163,20 @@ else
   echo "PASS: t8: errors without arg"; pass=$((pass + 1))
 fi
 
+# Test 11: a main file left with conflict markers (an autostash pop that
+# conflicted, issue #354) is not seeded, so the markers can't spread; the rest
+# still is, and a markdown setext underline alone isn't mistaken for one.
+fix="$(new_fixture t11)"
+seed_main "$fix"
+printf '# Index\n<<<<<<< Updated upstream\n- [a](a.md)\n=======\n- [b](b.md)\n>>>>>>> Stashed changes\n' > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+printf 'Title\n=======\nbody\n' > "$fix/.claude/agent-memory/agent-x/setext.md"
+err="$("$SCRIPT" "$fix/wt" 2>&1)" && rc=0 || rc=$?
+check_eq "t11: still exits 0" "0" "$rc"
+check "t11: conflicted MEMORY.md not seeded" test ! -e "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
+check "t11: warns, naming the file" grep -q "agent-x/MEMORY.md" <<<"$err"
+check "t11: other memory still seeded" test -f "$fix/wt/.claude/agent-memory/agent-x/prior.md"
+check "t11: setext heading file seeded" test -f "$fix/wt/.claude/agent-memory/agent-x/setext.md"
+
 echo "---"
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]
