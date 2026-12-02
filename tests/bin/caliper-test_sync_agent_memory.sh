@@ -40,6 +40,23 @@ new_fixture() {
   echo "$fix"
 }
 
+# A repo that commits its agent memory. Callers add the worktree after the
+# commit, so its checkout holds HEAD's tracked copies with fresh mtimes.
+new_tracked_fixture() {
+  local raw="$TMPDIR_BASE/$1"
+  mkdir -p "$raw/.claude/agent-memory/agent-x"
+  local fix
+  fix="$(cd "$raw" && pwd -P)"
+  git -C "$fix" init -q -b main
+  git -C "$fix" config user.email "test@example.com"
+  git -C "$fix" config user.name "test"
+  printf '# Index\n- [x](x.md)\n' > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+  echo "v1" > "$fix/.claude/agent-memory/agent-x/x.md"
+  git -C "$fix" add .claude
+  git -C "$fix" -c commit.gpgsign=false commit -qm "track memory"
+  echo "$fix"
+}
+
 # Test 1: individual memory files written in the worktree are copied into main
 fix="$(new_fixture t1)"
 mkdir -p "$fix/wt/.claude/agent-memory/agent-x"
@@ -229,6 +246,31 @@ if "$SCRIPT" >/dev/null 2>&1; then
 else
   echo "PASS: t9: errors without arg"; pass=$((pass + 1))
 fi
+
+# Test tr1 (tracked memory): main's uncommitted edit to a tracked note, made
+# before the worktree existed, survives seed + sync of an untouched worktree
+# (its checkout copy is newer by mtime but carries nothing new).
+fix="$(new_tracked_fixture tr1)"
+sleep 1
+echo "v2 uncommitted in main" > "$fix/.claude/agent-memory/agent-x/x.md"
+sleep 1
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+"$REPO_ROOT/bin/seed-agent-memory" "$fix/wt"
+"$SCRIPT" "$fix/wt"
+check_eq "tr1: main's uncommitted edit survives" "v2 uncommitted in main" "$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
+
+# Test tr2 (tracked memory): a tracked note the worktree changed, and a new
+# untracked one, still sync to main; an unchanged tracked index adds nothing.
+fix="$(new_tracked_fixture tr2)"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+printf '# Index\n' > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+sleep 1
+echo "v2 from the worktree" > "$fix/wt/.claude/agent-memory/agent-x/x.md"
+echo "new" > "$fix/wt/.claude/agent-memory/agent-x/new.md"
+"$SCRIPT" "$fix/wt"
+check_eq "tr2: changed tracked note synced" "v2 from the worktree" "$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
+check_eq "tr2: new untracked note synced" "new" "$(cat "$fix/.claude/agent-memory/agent-x/new.md" 2>/dev/null || true)"
+check_eq "tr2: unchanged index adds nothing" "# Index" "$(cat "$fix/.claude/agent-memory/agent-x/MEMORY.md")"
 
 echo "---"
 echo "Passed: $pass, Failed: $fail"

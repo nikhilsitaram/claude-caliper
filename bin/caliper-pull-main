@@ -77,13 +77,19 @@ git pull --rebase --autostash || rc=$?
 [[ $rc -eq 0 ]] && rm -rf -- "$ASIDE"
 
 if [[ $rc -ne 0 ]]; then
+  # A failed put-back must not hide the pull's error and exit status, and a
+  # note that couldn't go back stays in $ASIDE rather than being deleted.
+  kept=0
   # Length guard: "${removed[@]}" on an empty array trips set -u on bash 3.2.
   if [[ ${#removed[@]} -gt 0 ]]; then
     for rel in "${removed[@]}"; do
-      [[ -e "$rel" ]] || mv -- "$ASIDE/$rel" "$rel"
+      [[ -e "$rel" ]] || mv -- "$ASIDE/$rel" "$rel" || {
+        echo "WARN: could not put back $rel; it is in $ASIDE" >&2
+        kept=1
+      }
     done
   fi
-  rm -rf -- "$ASIDE"
+  [[ $kept -eq 1 ]] || rm -rf -- "$ASIDE"
   echo "ERROR: git pull --rebase --autostash failed (exit $rc); main checkout not fast-forwarded" >&2
   rebase_hint || true
   exit "$rc"

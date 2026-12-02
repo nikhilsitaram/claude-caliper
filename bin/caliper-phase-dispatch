@@ -91,8 +91,7 @@ CREATED=0
 # from a `worktree add` that registered the worktree and then failed (e.g. a
 # failing post-checkout hook). The worktree holds only the seeded memory copy,
 # which clear-worktree-scratch removes (it's untracked where .claude/ isn't
-# ignored, and would block the bare remove) or, where the repo tracks it,
-# restores to HEAD, and possibly a .venv and its
+# ignored, and would block the bare remove), and possibly a .venv and its
 # install's build dirs (e.g. <pkg>.egg-info/), which caliper-python-bootstrap
 # makes ignore themselves so the bare remove deletes them.
 # The branch delete names FORK_SHA as the expected old value, so it can't drop

@@ -58,6 +58,10 @@ mkdir -p "$DEST"
 # would copy its conflict markers into every new worktree. Asking git, not
 # grepping for markers, keeps a note that merely quotes a conflict seedable.
 unmerged="$(git -C "$MAIN_ROOT" ls-files -u -- .claude/agent-memory 2>/dev/null | cut -f2 | sort -u)" || unmerged=""
+# In a repo that commits its memory, the worktree's checkout already holds
+# HEAD's version of every tracked file: leave those alone so a fresh worktree
+# starts clean, and seed only what main has that the checkout doesn't track.
+tracked="$(git -C "$WORKTREE" ls-files -- .claude/agent-memory 2>/dev/null)" || tracked=""
 while IFS= read -r -d '' src_file; do
   rel="${src_file#"$SRC"/}"
   dest_file="$DEST/$rel"
@@ -67,6 +71,9 @@ while IFS= read -r -d '' src_file; do
   # race with another worktree's sync could otherwise let seed clobber A's index
   # with main's. Only populate MEMORY.md into a fresh (absent) worktree copy.
   if [[ "$(basename "$src_file")" == "MEMORY.md" && -e "$dest_file" ]]; then
+    continue
+  fi
+  if [[ -n "$tracked" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$tracked"; then
     continue
   fi
   if [[ ! -e "$dest_file" || "$src_file" -nt "$dest_file" ]]; then

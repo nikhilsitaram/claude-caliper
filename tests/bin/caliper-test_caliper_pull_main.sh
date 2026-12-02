@@ -189,29 +189,37 @@ out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 check "t9: exits non-zero" test "$rc" -ne 0
 check "t9: points at the in-progress rebase" grep -q "rebase --abort" <<<"$out"
 
-# Test 10: the whole chain with the real producers. A worktree's subagent
-# indexes a note; sync, clear and a bare remove persist it into main (dirty
-# tracked index + untracked note); upstream lands a different index line; the
-# pull's autostash conflicts (no merge=union) and exits non-zero; a fresh
-# worktree still gets a marker-free index (its checkout's tracked copy, which
-# seed never overwrites; seed's own t11 covers the untracked-repo warning).
+# Test 10: the whole tracked-memory chain with the real producers. A pane's
+# subagent writes a note and indexes it; the SubagentStop sync back-merges both
+# into main (dirty index + untracked note); the pane commits them with its PR,
+# so clear + a bare remove succeed; the PR merges upstream; the pull drops the
+# identical untracked note, the autostash re-applies cleanly, and main ends
+# clean at origin's tip. A fresh worktree then seeds clean.
 fix="$(new_fixture t10)"
 git -C "$fix/main" worktree add -q "$fix/main/wt" -b pane
 "$REPO_ROOT/bin/seed-agent-memory" "$fix/main/wt"
+check_eq "t10: seeded worktree starts clean" "" "$(git -C "$fix/main/wt" status --porcelain)"
 echo "lesson" > "$fix/main/wt/$MEM/lesson.md"
 echo "- [lesson](lesson.md)" >> "$fix/main/wt/$MEM/MEMORY.md"
+"$REPO_ROOT/bin/sync-agent-memory" "$fix/main/wt"
+check "t10: back-merge left main's index dirty" test -n "$(git -C "$fix/main" status --porcelain -- "$MEM/MEMORY.md")"
+git -C "$fix/main/wt" add .claude/agent-memory
+git -C "$fix/main/wt" commit -qm "pane: ship notes with the PR"
+git -C "$fix/main/wt" push -q origin pane 2>/dev/null
 check "t10: clear-worktree-scratch succeeds" run_in "$fix/main" "$REPO_ROOT/bin/clear-worktree-scratch" "$fix/main/wt"
 check "t10: bare worktree remove succeeds" git -C "$fix/main" worktree remove "$fix/main/wt"
-check "t10: main's index got the worktree's line" grep -qxF -- "- [lesson](lesson.md)" "$fix/main/$MEM/MEMORY.md"
-upstream_commit "$fix" "- [other](other.md)"
+git -C "$fix/other" pull -q --rebase
+git -C "$fix/other" fetch -q origin pane
+git -C "$fix/other" merge -q --squash origin/pane >/dev/null
+git -C "$fix/other" commit -qm "pane (#1)"
+git -C "$fix/other" push -q origin main 2>/dev/null
 out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
-check_eq "t10: pull exits 3 on the autostash conflict" "3" "$rc"
+check_eq "t10: pull exits 0" "0" "$rc"
 check_eq "t10: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
+check_eq "t10: main is clean" "" "$(git -C "$fix/main" status --porcelain -- .claude)"
 git -C "$fix/main" worktree add -q "$fix/main/wt2" -b pane2 2>/dev/null
-check "t10: seed into a fresh worktree succeeds" "$REPO_ROOT/bin/seed-agent-memory" "$fix/main/wt2"
-check_eq "t10: fresh worktree's index is the committed one" "$(git -C "$fix/main" show HEAD:"$MEM/MEMORY.md")" "$(cat "$fix/main/wt2/$MEM/MEMORY.md")"
-check "t10: fresh worktree's index has no markers" bash -c "! grep -q '^<<<<<<< ' '$fix/main/wt2/$MEM/MEMORY.md'"
-check "t10: the untracked note is still seeded" test -f "$fix/main/wt2/$MEM/lesson.md"
+"$REPO_ROOT/bin/seed-agent-memory" "$fix/main/wt2"
+check_eq "t10: fresh worktree seeds clean" "" "$(git -C "$fix/main/wt2" status --porcelain)"
 
 echo ""
 echo "Passed: $pass, Failed: $fail"

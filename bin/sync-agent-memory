@@ -12,6 +12,8 @@ set -euo pipefail
 # Merge policy:
 #   - individual memory files: copy-if-newer (never clobber a newer main copy)
 #   - MEMORY.md (the index): union-merge — every unique line from both, single header
+#   - in a repo that commits its memory: files tracked and unchanged against the
+#     worktree's HEAD are skipped (issue #354)
 # Serialized with a portable mkdir-based lock (flock is absent on macOS, where the
 # hook actually runs). Idempotent; no-op against the main repo or a worktree with
 # no real agent-memory dir.
@@ -85,11 +87,25 @@ fi
 trap cleanup EXIT
 
 # --- merge ------------------------------------------------------------------
+# In a repo that commits its memory, a tracked file unchanged against the
+# worktree's HEAD carries nothing new, and checkout gave it a fresh mtime that
+# copy-if-newer would prefer over main's uncommitted edits: skip it. Committed
+# notes reach main through the merge. --no-renames lists both sides of a rename.
+tracked="$(git -C "$WORKTREE" ls-files -- .claude/agent-memory 2>/dev/null)" || tracked=""
+changed=""
+if [[ -n "$tracked" ]]; then
+  changed="$(git -C "$WORKTREE" diff --no-renames --name-only HEAD -- .claude/agent-memory 2>/dev/null)" || changed=""
+fi
+
 # Skip our own control paths (lock dir, tmp files) so they never round-trip into
 # main and get re-seeded into worktrees.
 while IFS= read -r -d '' src_file; do
   rel="${src_file#"$SRC"/}"
   dest_file="$DEST/$rel"
+  if [[ -n "$tracked" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$tracked" \
+    && ! grep -qxF ".claude/agent-memory/$rel" <<<"$changed"; then
+    continue
+  fi
   mkdir -p "$(dirname "$dest_file")"
 
   if [[ "$(basename "$src_file")" == "MEMORY.md" && -f "$dest_file" ]]; then
