@@ -411,27 +411,56 @@ check "t16: names the ref it could not fetch" grep -q "integrate/missing" <<<"$o
 check_eq "t16: HEAD unchanged" "$before" "$(git -C "$fix/main" rev-parse HEAD)"
 check_eq "t16: untracked note untouched" "the note" "$(cat "$fix/main/$MEM/n.md")"
 
-# Test 17: the integration worktree is a linked worktree seeded with main's
-# notes before the phase began; the merged phase PR commits a newer version
-# of one. The ref form syncs the seeded copy back to main, sets it aside
-# though it differs, and fast-forwards. In a plain checkout (t17b) the same
-# differing copy may be the only one, so it still blocks the pull.
-fix="$(new_fixture t17 union)"
-git -C "$fix/main" push -q origin "main:$REF" 2>/dev/null
-git -C "$fix/main" fetch -q origin
+# Test 17: the integration worktree is a linked worktree holding a copy of a
+# main note that differs from what the merged phase PR commits (here a later
+# local edit). The ref form syncs that copy back to main first (main ends
+# with the edit), sets it aside, and fast-forwards. With the sync lock held
+# it changes nothing; with no differing copy it never takes the lock. In a
+# plain checkout (t17b) a differing copy may be the only one, so it still
+# blocks the pull.
+# int_fixture <name>: new_fixture with $REF checked out in a linked worktree
+# $fix/main/.claude/worktrees/feat, no upstream (orchestrate's layout).
+int_fixture() {
+  local fix
+  fix="$(new_fixture "$@")"
+  git -C "$fix/main" push -q origin "main:$REF" 2>/dev/null
+  git -C "$fix/main" fetch -q origin
+  git -C "$fix/main" worktree add -q --no-track -b "$REF" "$fix/main/.claude/worktrees/feat" "origin/$REF"
+  git -C "$fix/other" fetch -q origin
+  git -C "$fix/other" switch -q --no-track -c "$REF" "origin/$REF"
+  echo "$fix"
+}
+fix="$(int_fixture t17 union)"
 INT="$fix/main/.claude/worktrees/feat"
-git -C "$fix/main" worktree add -q --no-track -b "$REF" "$INT" "origin/$REF"
-git -C "$fix/other" fetch -q origin
-git -C "$fix/other" switch -q --no-track -c "$REF" "origin/$REF"
 echo "seeded" > "$fix/main/$MEM/s.md"
-cp -p "$fix/main/$MEM/s.md" "$INT/$MEM/s.md"
-ref_commit "$fix" "- [s](s.md)" s.md "edited by a task"
+touch -t 202001010000 "$fix/main/$MEM/s.md"
+echo "edited in the integration worktree" > "$INT/$MEM/s.md"
+ref_commit "$fix" "- [s](s.md)" s.md "the phase PR's version"
+before="$(git -C "$INT" rev-parse HEAD)"
+mkdir "$fix/main/.claude/agent-memory/.sync.lock.d"
+out="$(AGENT_MEMORY_LOCK_TRIES=1 run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check "t17: a held sync lock exits non-zero" test "$rc" -ne 0
+check_eq "t17: ... with HEAD unchanged" "$before" "$(git -C "$INT" rev-parse HEAD)"
+check_eq "t17: ... and the differing copy in place" "edited in the integration worktree" "$(cat "$INT/$MEM/s.md" 2>/dev/null || true)"
+rmdir "$fix/main/.claude/agent-memory/.sync.lock.d"
 out="$(run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
 check_eq "t17: exits 0" "0" "$rc"
 check_eq "t17: at origin's $REF tip" "$(git -C "$fix/origin.git" rev-parse "$REF")" "$(git -C "$INT" rev-parse HEAD)"
 check "t17: reports the differing copy set aside" grep -q "REMOVED untracked .*s.md (differs" <<<"$out"
 check_eq "t17: worktree is clean" "" "$(git -C "$INT" status --porcelain)"
-check_eq "t17: main's copy untouched" "seeded" "$(cat "$fix/main/$MEM/s.md")"
+check_eq "t17: main got the edit first" "edited in the integration worktree" "$(cat "$fix/main/$MEM/s.md")"
+fix="$(int_fixture t17c union)"
+INT="$fix/main/.claude/worktrees/feat"
+ref_commit "$fix" "- [up](up.md)"
+echo "- [local](local.md)" >> "$INT/$MEM/MEMORY.md"
+mkdir "$fix/main/.claude/agent-memory/.sync.lock.d"
+out="$(AGENT_MEMORY_LOCK_TRIES=1 run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t17c: no differing copy: a held lock doesn't matter" "0" "$rc"
+check "t17c: dirty index kept" grep -qxF -- "- [local](local.md)" "$INT/$MEM/MEMORY.md"
+rmdir "$fix/main/.claude/agent-memory/.sync.lock.d"
+out="$(run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t17c: nothing incoming, dirty index: exits 0" "0" "$rc"
+check "t17c: ... and the index edit survives" grep -qxF -- "- [local](local.md)" "$INT/$MEM/MEMORY.md"
 fix="$(ref_fixture t17b)"
 ref_commit "$fix" "- [s](s.md)" s.md "edited by a task"
 echo "seeded" > "$fix/main/$MEM/s.md"

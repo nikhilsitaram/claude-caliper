@@ -96,39 +96,49 @@ elif git fetch -q; then
 fi
 
 # In a linked worktree (orchestrate's integration worktree, via the ref
-# form), untracked memory is a seeded copy of the main checkout's. Sync it
-# back first; then a copy that differs from the incoming one is no longer the
-# only copy, and it is set aside too rather than blocking the pull (a phase PR
-# may commit a newer version of a note seeded before the phase began).
-synced=0
+# form), untracked memory is a seeded copy of the main checkout's, and a
+# phase PR may commit a newer version of a note seeded before the phase
+# began. Such a differing copy is synced back to main first (only when one
+# exists, so other repos never wait on the sync lock), then set aside too
+# rather than blocking the pull. A failed sync moves nothing.
+linked=0
 if [[ -n "$REF" ]]; then
   { read -r git_dir; read -r common_dir; } < <(git rev-parse --path-format=absolute --git-dir --git-common-dir)
-  if [[ "$git_dir" != "$common_dir" ]]; then
-    "$(dirname "$0")/sync-agent-memory" "$PWD" || {
-      echo "ERROR: sync-agent-memory failed; nothing changed" >&2
-      exit 1
-    }
-    synced=1
-  fi
+  [[ "$git_dir" == "$common_dir" ]] || linked=1
 fi
 
 removed=()
+same=()
+differ=()
 ASIDE="$(git rev-parse --absolute-git-dir)/caliper-pull-main.$$"
 if [[ -n "$UPSTREAM" ]]; then
   while IFS= read -r -d '' rel; do
     up="$(git rev-parse -q --verify "$UPSTREAM:$rel" 2>/dev/null)" || continue
     if [[ "$(git hash-object -- "$rel")" == "$up" ]]; then
-      why="identical to the incoming copy"
-    elif [[ $synced -eq 1 ]]; then
-      why="differs from the incoming copy; synced to the main checkout first"
-    else
-      continue
+      same+=("$rel")
+    elif [[ $linked -eq 1 ]]; then
+      differ+=("$rel")
     fi
-    mkdir -p "$ASIDE/$(dirname "$rel")"
-    mv -- "$rel" "$ASIDE/$rel"
-    removed+=("$rel")
-    echo "REMOVED untracked $rel ($why)"
   done < <(git ls-files -z -o --exclude-standard -- .claude/agent-memory)
+fi
+if [[ ${#differ[@]} -gt 0 ]]; then
+  "$(dirname "$0")/sync-agent-memory" "$PWD" || {
+    echo "ERROR: sync-agent-memory failed; nothing changed (untracked notes that differ from the incoming copies are still here)" >&2
+    exit 1
+  }
+fi
+set_aside() {  # set_aside <rel> <reason>
+  mkdir -p "$ASIDE/$(dirname "$1")"
+  mv -- "$1" "$ASIDE/$1"
+  removed+=("$1")
+  echo "REMOVED untracked $1 ($2)"
+}
+# Length guards: "${a[@]}" on an empty array trips set -u on bash 3.2.
+if [[ ${#same[@]} -gt 0 ]]; then
+  for rel in "${same[@]}"; do set_aside "$rel" "identical to the incoming copy"; done
+fi
+if [[ ${#differ[@]} -gt 0 ]]; then
+  for rel in "${differ[@]}"; do set_aside "$rel" "differs from the incoming copy; synced to the main checkout first"; done
 fi
 
 # Snapshot each dirty index before the pull, so the dedupe below can keep
