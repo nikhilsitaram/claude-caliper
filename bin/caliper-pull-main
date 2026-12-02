@@ -77,6 +77,16 @@ if git fetch -q && git rev-parse -q --verify '@{u}' >/dev/null; then
   done < <(git ls-files -z -o --exclude-standard -- .claude/agent-memory)
 fi
 
+# Snapshot each dirty index before the pull, so the dedupe below can keep
+# repetitions that were already there and drop only ones the pull introduced.
+PRE="$(git rev-parse --absolute-git-dir)/caliper-pull-main.pre.$$"
+trap 'rm -rf -- "$PRE"' EXIT
+while IFS= read -r -d '' rel; do
+  [[ "$(basename "$rel")" == "MEMORY.md" && -f "$rel" ]] || continue
+  mkdir -p "$PRE/$(dirname "$rel")"
+  cp -p -- "$rel" "$PRE/$rel"
+done < <(git diff --name-only -z HEAD -- .claude/agent-memory)
+
 before="$(git rev-parse HEAD)"
 rc=0
 git pull --rebase --autostash || rc=$?
@@ -126,19 +136,22 @@ fi
 # The index is a set of pointer lines (sync-agent-memory union-merges it the
 # same way). With merge=union, lines main's back-merges appended in a
 # different order from the merged PRs come back twice. When the pull brought
-# commits in, drop copies of a non-blank line beyond the count HEAD's index
-# has (at least one), so lines HEAD itself repeats, such as separators, stay.
+# commits in, drop copies of a non-blank line beyond the larger of its counts
+# in HEAD's index and the pre-pull copy (at least one), so repetitions HEAD or
+# the local edit already had, such as separators, stay.
 # The tmp is named .sync.* so crash litter is skipped by both seed and sync.
 if [[ "$(git rev-parse HEAD)" != "$before" ]]; then
   while IFS= read -r -d '' rel; do
     [[ "$(basename "$rel")" == "MEMORY.md" && -f "$rel" ]] || continue
     tmp="$(dirname "$rel")/.sync.dedupe.$$"
+    pre="$PRE/$rel"; [[ -f "$pre" ]] || pre=/dev/null
     # FILENAME, not NR==FNR: HEAD may lack the file, and an empty first input
     # would make NR==FNR treat the working copy as HEAD's and print nothing.
     awk 'FILENAME == ARGV[1] { head[$0]++; next }
+         FILENAME == ARGV[2] { prev[$0]++; next }
          !/[^[:space:]]/ { print; next }
-         { cap = (head[$0] > 0 ? head[$0] : 1) }
-         seen[$0]++ < cap' <(git show "HEAD:$rel" 2>/dev/null) "$rel" > "$tmp"
+         { cap = head[$0]; if (prev[$0] > cap) cap = prev[$0]; if (cap < 1) cap = 1 }
+         seen[$0]++ < cap' <(git show "HEAD:$rel" 2>/dev/null) "$pre" "$rel" > "$tmp"
     if cmp -s "$tmp" "$rel"; then
       rm -f -- "$tmp"
     else

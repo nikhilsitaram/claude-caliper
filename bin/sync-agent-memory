@@ -96,7 +96,10 @@ trap cleanup EXIT
 # never match the paths below.
 tracked="$(git -C "$WORKTREE" ls-files -z -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || tracked=""
 # Main paths git lists as unmerged (a conflicted autostash pop) wait for the
-# user: copying or appending into one would muddle the conflict.
+# user: copying or appending into one would muddle the conflict. Skipping one
+# exits non-zero at the end, like a lock skip, so clear-worktree-scratch keeps
+# the worktree's copy, which may be the only one.
+held=0
 unmerged="$(git -C "$MAIN_ROOT" ls-files -u -z -- .claude/agent-memory 2>/dev/null | tr '\0' '\n' | cut -f2 | sort -u)" || unmerged=""
 changed=""
 if [[ -n "$tracked" ]]; then
@@ -110,6 +113,7 @@ while IFS= read -r -d '' src_file; do
   dest_file="$DEST/$rel"
   if [[ -n "$unmerged" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$unmerged"; then
     echo "WARN: not syncing into $DEST/$rel: it has an unresolved merge conflict" >&2
+    held=1
     continue
   fi
   if [[ -n "$tracked" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$tracked" \
@@ -144,3 +148,8 @@ while IFS= read -r -d '' src_file; do
     cp -p "$src_file" "$dest_file"
   fi
 done < <(find "$SRC" -type f -not -path '*/.sync.*' -print0)
+
+if [[ $held -eq 1 ]]; then
+  echo "ERROR: some memory was not synced (unresolved conflicts in $DEST)" >&2
+  exit 1
+fi

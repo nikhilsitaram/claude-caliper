@@ -191,6 +191,15 @@ fix="$(new_fixture t6d)"
 printf -- '- [old](old.md)\n' >> "$fix/main/$MEM/MEMORY.md"
 check "t6d: exits 0 with nothing incoming" run_in "$fix/main" "$SCRIPT"
 check_eq "t6d: local repeat untouched when nothing was pulled" "2" "$(grep -cxF -- '- [old](old.md)' "$fix/main/$MEM/MEMORY.md")"
+fix="$(new_fixture t6e)"
+git -C "$fix/other" pull -q --rebase
+echo "x" > "$fix/other/unrelated.txt"
+git -C "$fix/other" add -A
+git -C "$fix/other" commit -qm "unrelated"
+git -C "$fix/other" push -q origin main 2>/dev/null
+printf -- '---\n---\n' >> "$fix/main/$MEM/MEMORY.md"
+check "t6e: exits 0" run_in "$fix/main" "$SCRIPT"
+check_eq "t6e: local repeats from before the pull survive" "2" "$(grep -cx -- '---' "$fix/main/$MEM/MEMORY.md")"
 
 # Test 7: untracked notes upstream doesn't add, and files outside agent
 # memory, are never removed.
@@ -281,17 +290,18 @@ pane() {  # pane <name> <note>: seed, write + index a note, back-merge
   echo "- [$2]($2.md)" >> "$fix/main/$1/$MEM/MEMORY.md"
   "$SYNC" "$fix/main/$1"
 }
+# Called in an && / || list, where set -e is off: every step returns on failure.
 ship_and_merge() {  # ship_and_merge <name>: commit notes (pr-create), push, squash-merge, clean up, pull
-  git -C "$fix/main/$1" add .claude/agent-memory
-  git -C "$fix/main/$1" commit -qm "$1"
-  git -C "$fix/main/$1" push -q origin "$1" 2>/dev/null
-  git -C "$fix/other" pull -q --rebase
-  git -C "$fix/other" fetch -q origin "$1"
-  git -C "$fix/other" merge -q --squash "origin/$1" >/dev/null
-  git -C "$fix/other" commit -qm "$1 (#PR)"
-  git -C "$fix/other" push -q origin main 2>/dev/null
-  run_in "$fix/main" "$CLEAR" "$fix/main/$1"
-  git -C "$fix/main" worktree remove "$fix/main/$1"
+  git -C "$fix/main/$1" add .claude/agent-memory || return 1
+  git -C "$fix/main/$1" commit -qm "$1" || return 1
+  git -C "$fix/main/$1" push -q origin "$1" 2>/dev/null || return 1
+  git -C "$fix/other" pull -q --rebase || return 1
+  git -C "$fix/other" fetch -q origin "$1" || return 1
+  git -C "$fix/other" merge -q --squash "origin/$1" >/dev/null || return 1
+  git -C "$fix/other" commit -qm "$1 (#PR)" || return 1
+  git -C "$fix/other" push -q origin main 2>/dev/null || return 1
+  run_in "$fix/main" "$CLEAR" "$fix/main/$1" || return 1
+  git -C "$fix/main" worktree remove "$fix/main/$1" || return 1
   run_in "$fix/main" "$SCRIPT" >/dev/null 2>&1
 }
 pane pa alpha
@@ -301,6 +311,7 @@ ship_and_merge pa && rc=0 || rc=$?
 check_eq "t11: pull after A's merge exits 0" "0" "$rc"
 ship_and_merge pb && rc=0 || rc=$?
 check_eq "t11: pull after B's merge exits 0" "0" "$rc"
+check "t11: both worktrees removed" test ! -e "$fix/main/pa" -a ! -e "$fix/main/pb"
 check_eq "t11: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
 check_eq "t11: main is clean" "" "$(git -C "$fix/main" status --porcelain -- .claude/agent-memory)"
 check_eq "t11: each pointer indexed once" "1 1" "$(grep -cxF -- '- [alpha](alpha.md)' "$fix/main/$MEM/MEMORY.md") $(grep -cxF -- '- [beta](beta.md)' "$fix/main/$MEM/MEMORY.md")"

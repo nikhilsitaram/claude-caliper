@@ -312,7 +312,8 @@ before="$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
 git -C "$fix" worktree add -q "$fix/wt" -b wt side 2>/dev/null
 sleep 1
 echo "newer from the worktree" > "$fix/wt/.claude/agent-memory/agent-x/x.md"
-err="$("$SCRIPT" "$fix/wt" 2>&1)" || true
+err="$("$SCRIPT" "$fix/wt" 2>&1)" && rc=0 || rc=$?
+check "tr4: exits non-zero, so clear keeps the worktree copy" test "$rc" -ne 0
 check_eq "tr4: conflicted main note untouched" "$before" "$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
 check "tr4: warns, naming the file" grep -q "agent-x/x.md" <<<"$err"
 
