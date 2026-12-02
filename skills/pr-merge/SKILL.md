@@ -121,7 +121,7 @@ It deletes the local branch only when GitHub reports the PR merged and the local
 
 The lease makes it a compare-and-delete: the push is rejected unless origin's tip is still the merged head, so a branch another writer advanced after the merge survives. `remote ref does not exist` means it's already gone; any rejection (`stale info` = advanced past the merged head, or protected) → report `SKIP remote <B>`. A `DELETED` line without `<head>` (and so no push line) means leave the remote branch and report it. This stays its own visible call so a safety hook guarding remote deletes can see and gate it; the local cleanup above doesn't depend on it.
 
-**Worktree removal** uses bare `git worktree remove <wt>` (no `--force`). Before each one, run `clear-worktree-scratch <wt>`: it syncs agent memory back to main, then deletes caliper's own untracked scratch (what `discard_changes` used to discard) so only user content can block the remove. **This stop-on-failure rule applies to every `git worktree remove` call in this section:** if `clear-worktree-scratch` or the removal exits non-zero (a failed clear means memory may be unsynced, and an ignored `.claude/` wouldn't stop the remove from deleting it), the worktree holds content the user may want — stop the cleanup chain, report the path, and let the user decide rather than force-removing it. **Phase worktrees** are located by branch, not a built path (nested in the integration worktree, siblings in older plans; earlier runs may have removed some):
+**Worktree removal** uses bare `git worktree remove <wt>` (no `--force`). Before each one, run `clear-worktree-scratch <wt>`: it syncs agent memory back to main, restores tracked memory it left modified to the worktree's HEAD, then deletes caliper's own untracked scratch (what `discard_changes` used to discard) so only user content can block the remove. **This stop-on-failure rule applies to every `git worktree remove` call in this section:** if `clear-worktree-scratch` or the removal exits non-zero (a failed clear means memory may be unsynced, and an ignored `.claude/` wouldn't stop the remove from deleting it), the worktree holds content the user may want — stop the cleanup chain, report the path, and let the user decide rather than force-removing it. **Phase worktrees** are located by branch, not a built path (nested in the integration worktree, siblings in older plans; earlier runs may have removed some):
 
 ```bash
 git worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} $0=="branch refs/heads/phase-X"{print w}'
@@ -130,26 +130,28 @@ git worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} $0=="branch r
 No output: already gone. Otherwise remove the printed path.
 
 **Leave and remove the current worktree** (used below) — first match wins:
-- Nested phase worktree (`…/<feature>/.claude/worktrees/phase-X`): skip `ExitWorktree` (the session belongs to the integration worktree, which orchestrate keeps using): `cd` there as its own Bash call, confirm with `pwd` in the next that the cwd left `$WORKTREE_PATH` (if not, stop and report), then remove it, and skip the `git pull --rebase` below — orchestrate fast-forwards integrate in 7d.
+- Nested phase worktree (`…/<feature>/.claude/worktrees/phase-X`): skip `ExitWorktree` (the session belongs to the integration worktree, which orchestrate keeps using): `cd` there as its own Bash call, confirm with `pwd` in the next that the cwd left `$WORKTREE_PATH` (if not, stop and report), then remove it, and skip the main pull below — orchestrate fast-forwards integrate in 7d.
 - Otherwise `ExitWorktree` with `action: "remove"`, `discard_changes: true` (the PR merged, so local commits are safe to discard).
   - Refused as not owner (design/implement enter worktrees by `path`): `ExitWorktree` with `action: "keep"` lifts isolation and returns to the main checkout; then remove `$WORKTREE_PATH`.
   - No-op (no worktree session): move the session off the worktree *before* deleting it. Run `cd <MAIN_REPO> && pwd` as its own Bash call (no git in it), with literal paths. A successful `cd` to a directory inside the session's working directories carries over to the next call; with no worktree session the main checkout is one. Continue only if that call succeeded and the next call's cwd is `<MAIN_REPO>`: then run `git worktree remove <WORKTREE_PATH>`. If the `cd` failed or didn't stick, stop the cleanup chain and report both paths. Removing the directory the session is sitting in leaves every later call in a deleted cwd, and safety hooks then refuse all tools until a restart. Don't swap in `git -C <MAIN_REPO> worktree remove …` to avoid the `cd`: that deletes the worktree while the session is still inside it. A separate `cd` call also satisfies setups that forbid `cd … && git …` in one command.
+
+**Main pull** (below): `git worktree prune && caliper-pull-main; git remote prune origin`. `caliper-pull-main` is `git pull --rebase --autostash`, safe when the repo tracks agent memory that back-merges leave dirty. A non-zero exit is report-and-continue, not a cleanup failure: any worktree is already removed. Relay its message, which names a kept stash or a file blocking the pull.
 
 **Integration branch** (`IS_INTEGRATION=true`):
 1. Remove remaining phase worktrees (the lookup above, per `phase-X`) — nested ones sit inside the integration worktree, so they go first
 2. If `IN_WORKTREE`: leave and remove the current worktree
 3. Delete phase branches (gh-verified): for each `phase-X` from plan.json, apply the pattern above without `<PR>`
 4. Delete `$BRANCH_NAME` (gh-verified)
-5. `git worktree prune && git pull --rebase && git remote prune origin`
+5. Main pull
 
 **Standard worktree** (`IN_WORKTREE=true`):
 - If `IS_INTEGRATION_CWD=true`: pr-merge is running from the integration worktree for a phase PR (a manual run — orchestrate uses the phase worktree) — do NOT remove the integration worktree. Just delete `$BRANCH_NAME` (gh-verified) and prune remotes (`git remote prune origin`). While the phase worktree still exists the delete reports `SKIP … still checked out` — expected; the integration branch's own cleanup deletes the phase branch after removing its worktree. The orchestrator handles the rest in Phase Wrap-Up 7d/7e.
 - If `IS_INTEGRATION_CWD=false` (normal case, CWD branch matches PR branch):
   1. Leave and remove the current worktree
   2. Delete `$BRANCH_NAME` (gh-verified)
-  3. `git worktree prune && git pull --rebase && git remote prune origin`
+  3. Main pull
 
-**No worktree:** `git checkout <DEFAULT_BRANCH> && git pull --rebase && git remote prune origin`, then delete `$BRANCH_NAME` (gh-verified).
+**No worktree:** `git checkout <DEFAULT_BRANCH>`, the main pull, then delete `$BRANCH_NAME` (gh-verified).
 
 ### Step 4: Summary
 

@@ -528,6 +528,13 @@ The design skill sizes the work and routes it into one of three tiers. **Small**
 **Does it modify my git workflow?**
 It uses feature branches, worktrees for isolation, and squash merges. It never commits directly to main. All changes go through PRs.
 
+**Can my repo commit its agent memory?**
+Yes. Each worktree gets a copy of `.claude/agent-memory/`, and new memory is merged back into your main checkout before the worktree is removed. That leaves the main checkout's tracked memory modified and new notes untracked, so commit them as you would any change. Cleanup handles the tracked case. Uncommitted memory edits in a worktree are reverted once they've been merged back. pr-merge then pulls main with `--autostash`, dropping untracked notes the merged PR committed byte-for-byte. Two things can still stop that pull. One is an untracked note that differs from the incoming one, which pr-merge reports and leaves for you. The other is an index merge that conflicts, which pr-merge also reports, and which no worktree is seeded from until you resolve it. Add this line to `.gitattributes` so concurrent index edits union-merge instead of conflicting:
+
+```gitattributes
+.claude/agent-memory/**/MEMORY.md merge=union
+```
+
 **The design skill isn't firing — Claude just starts coding.**
 Restart Claude Code after installing, then start a **new session**. Existing sessions don't pick up plugin changes. If it still doesn't fire, verify the plugin is loaded: run `/plugin` and check that caliper appears in the list.
 
