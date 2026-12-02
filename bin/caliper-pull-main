@@ -14,7 +14,8 @@ set -euo pipefail
 #     back-merge dropped here that the merged PR also committed); otherwise git
 #     aborts with "untracked working tree files would be overwritten". A file
 #     that differs is left alone: it may be the only copy, so the pull aborts
-#     and the caller reports. If the pull fails, removed files are put back.
+#     and the caller reports. If the pull fails, removed files are put back,
+#     unless its rebase stopped partway: then they stay set aside, named.
 #   - After pulling, unmerged paths mean the autostash pop conflicted (e.g.
 #     MEMORY.md without a merge=union attribute). git exits 0 there and keeps
 #     the stash; this exits non-zero, naming the stash and the files, and
@@ -82,6 +83,14 @@ git pull --rebase --autostash || rc=$?
 [[ $rc -eq 0 ]] && rm -rf -- "$ASIDE"
 
 if [[ $rc -ne 0 ]]; then
+  echo "ERROR: git pull --rebase --autostash failed (exit $rc); main checkout not fast-forwarded" >&2
+  # A rebase that stopped partway has the upstream copies in the tree, and the
+  # advised `git rebase --abort` would take them away again: keep the set-aside
+  # notes whole and say where they are.
+  if rebase_hint; then
+    [[ ${#removed[@]} -gt 0 ]] && echo "Set-aside notes are kept in $ASIDE; move them back after aborting." >&2
+    exit "$rc"
+  fi
   # A failed put-back must not hide the pull's error and exit status, and a
   # note that couldn't go back stays in $ASIDE rather than being deleted.
   kept=0
@@ -95,8 +104,6 @@ if [[ $rc -ne 0 ]]; then
     done
   fi
   [[ $kept -eq 1 ]] || rm -rf -- "$ASIDE"
-  echo "ERROR: git pull --rebase --autostash failed (exit $rc); main checkout not fast-forwarded" >&2
-  rebase_hint || true
   exit "$rc"
 fi
 
@@ -106,6 +113,13 @@ if [[ -n "$conflicted" ]]; then
   echo "ERROR: the pull landed, but re-applying local changes conflicted in:" >&2
   sed 's/^/  /' <<<"$conflicted" >&2
   echo "Local changes are kept in ${stash:-the stash}; resolve the files, then drop it." >&2
+  while IFS= read -r rel; do
+    if [[ "$(basename "$rel")" == "MEMORY.md" ]] && ! git check-attr merge -- "$rel" | grep -q ': merge: union$'; then
+      echo "Parallel sessions conflict on the index without it; add to .gitattributes:" >&2
+      echo "  .claude/agent-memory/**/MEMORY.md merge=union" >&2
+      break
+    fi
+  done <<<"$conflicted"
   exit 3
 fi
 

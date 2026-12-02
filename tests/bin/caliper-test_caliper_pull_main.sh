@@ -142,6 +142,7 @@ check "t5: exits non-zero on an autostash conflict" test "$rc" -ne 0
 check "t5: names the kept stash" grep -q "stash@{0}" <<<"$out"
 check "t5: names the conflicted file" grep -q "$MEM/MEMORY.md" <<<"$out"
 check "t5: the stash is kept" test -n "$(git -C "$fix/main" stash list)"
+check "t5: suggests the merge=union line for a conflicted index" grep -q "merge=union" <<<"$out"
 # Re-run with the conflict still unresolved: refuse up front, pointing at it.
 out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 check "t5: re-run with the conflict unresolved exits non-zero" test "$rc" -ne 0
@@ -185,6 +186,7 @@ printf -- '- [a](a.md)\n- [b](b.md)\n\n' >> "$fix/main/$MEM/MEMORY.md"
 check "t6c: exits 0" run_in "$fix/main" "$SCRIPT"
 check_eq "t6c: HEAD's repeated separator kept" "2" "$(grep -cx -- '---' "$fix/main/$MEM/MEMORY.md")"
 check_eq "t6c: union duplicates dropped" "1" "$(grep -cxF -- '- [a](a.md)' "$fix/main/$MEM/MEMORY.md")"
+check_eq "t6c: trailing blank line kept" "" "$(tail -n1 "$fix/main/$MEM/MEMORY.md")"
 fix="$(new_fixture t6d)"
 printf -- '- [old](old.md)\n' >> "$fix/main/$MEM/MEMORY.md"
 check "t6d: exits 0 with nothing incoming" run_in "$fix/main" "$SCRIPT"
@@ -221,6 +223,20 @@ out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 check "t9: exits non-zero" test "$rc" -ne 0
 check "t9: points at the in-progress rebase" grep -q "rebase --abort" <<<"$out"
 
+# Test 9b: when the pull's rebase stops partway, a note set aside before it is
+# kept (and named), not deleted: the advised rebase --abort would remove the
+# upstream copy now in the tree.
+fix="$(new_fixture t9b)"
+upstream_commit "$fix" "- [up](up.md)" n.md "the note"
+echo "- [mine](mine.md)" >> "$fix/main/$MEM/MEMORY.md"
+git -C "$fix/main" commit -qam "local commit on main"
+echo "the note" > "$fix/main/$MEM/n.md"
+out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
+check "t9b: exits non-zero (rebase stopped)" test "$rc" -ne 0
+aside="$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*' | head -1)"
+check "t9b: set-aside note kept" test -f "$aside/$MEM/n.md"
+check "t9b: names where it is" grep -qF "$aside" <<<"$out"
+
 # Test 10: the whole tracked-memory chain with the real producers. A pane's
 # subagent writes a note and indexes it; the SubagentStop sync back-merges both
 # into main (dirty index + untracked note); the pane commits them with its PR,
@@ -252,6 +268,42 @@ check_eq "t10: main is clean" "" "$(git -C "$fix/main" status --porcelain -- .cl
 git -C "$fix/main" worktree add -q "$fix/main/wt2" -b pane2 2>/dev/null
 "$REPO_ROOT/bin/seed-agent-memory" "$fix/main/wt2"
 check_eq "t10: fresh worktree seeds clean" "" "$(git -C "$fix/main/wt2" status --porcelain)"
+
+# Test 11: two parallel panes through the real chain, with merge=union. Pane
+# A's note is back-merged into main before B's worktree exists, so B seeds it
+# and ships it too; after each PR merges, the pull leaves main clean.
+fix="$(new_fixture t11 union)"
+SEED="$REPO_ROOT/bin/seed-agent-memory" SYNC="$REPO_ROOT/bin/sync-agent-memory" CLEAR="$REPO_ROOT/bin/clear-worktree-scratch"
+pane() {  # pane <name> <note>: seed, write + index a note, back-merge
+  git -C "$fix/main" worktree add -q "$fix/main/$1" -b "$1"
+  "$SEED" "$fix/main/$1"
+  echo "$2" > "$fix/main/$1/$MEM/$2.md"
+  echo "- [$2]($2.md)" >> "$fix/main/$1/$MEM/MEMORY.md"
+  "$SYNC" "$fix/main/$1"
+}
+ship_and_merge() {  # ship_and_merge <name>: commit notes (pr-create), push, squash-merge, clean up, pull
+  git -C "$fix/main/$1" add .claude/agent-memory
+  git -C "$fix/main/$1" commit -qm "$1"
+  git -C "$fix/main/$1" push -q origin "$1" 2>/dev/null
+  git -C "$fix/other" pull -q --rebase
+  git -C "$fix/other" fetch -q origin "$1"
+  git -C "$fix/other" merge -q --squash "origin/$1" >/dev/null
+  git -C "$fix/other" commit -qm "$1 (#PR)"
+  git -C "$fix/other" push -q origin main 2>/dev/null
+  run_in "$fix/main" "$CLEAR" "$fix/main/$1"
+  git -C "$fix/main" worktree remove "$fix/main/$1"
+  run_in "$fix/main" "$SCRIPT" >/dev/null 2>&1
+}
+pane pa alpha
+pane pb beta
+check "t11: B seeded A's in-flight note" test -f "$fix/main/pb/$MEM/alpha.md"
+ship_and_merge pa && rc=0 || rc=$?
+check_eq "t11: pull after A's merge exits 0" "0" "$rc"
+ship_and_merge pb && rc=0 || rc=$?
+check_eq "t11: pull after B's merge exits 0" "0" "$rc"
+check_eq "t11: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
+check_eq "t11: main is clean" "" "$(git -C "$fix/main" status --porcelain -- .claude/agent-memory)"
+check_eq "t11: each pointer indexed once" "1 1" "$(grep -cxF -- '- [alpha](alpha.md)' "$fix/main/$MEM/MEMORY.md") $(grep -cxF -- '- [beta](beta.md)' "$fix/main/$MEM/MEMORY.md")"
 
 echo ""
 echo "Passed: $pass, Failed: $fail"

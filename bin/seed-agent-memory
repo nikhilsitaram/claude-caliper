@@ -6,7 +6,9 @@ set -euo pipefail
 # Copy $MAIN_ROOT/.claude/agent-memory/ into <worktree>/.claude/agent-memory/ as a
 # REAL directory, so subagents with `memory: project` (whose frontmatter tells
 # Claude Code to read/write .claude/agent-memory/<name>/ relative to CWD) start
-# with the accumulated project memory and write locally.
+# with the accumulated project memory and write locally. In a repo that commits
+# its memory, the worktree's tracked files stay at HEAD (its checkout already
+# holds them); only main's untracked notes are copied in.
 #
 # Why a copy, not a symlink: since the v2.1.251 harness "file tool symlink
 # security" fix, a subagent's writes that resolve OUT of its worktree through a

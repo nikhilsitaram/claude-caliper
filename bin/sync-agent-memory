@@ -95,6 +95,9 @@ trap cleanup EXIT
 # NUL-delimited (-z) lists: plain output quotes non-ASCII names, which would
 # never match the paths below.
 tracked="$(git -C "$WORKTREE" ls-files -z -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || tracked=""
+# Main paths git lists as unmerged (a conflicted autostash pop) wait for the
+# user: copying or appending into one would muddle the conflict.
+unmerged="$(git -C "$MAIN_ROOT" ls-files -u -z -- .claude/agent-memory 2>/dev/null | tr '\0' '\n' | cut -f2 | sort -u)" || unmerged=""
 changed=""
 if [[ -n "$tracked" ]]; then
   changed="$(git -C "$WORKTREE" diff --no-renames --name-only -z HEAD -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || changed=""
@@ -105,6 +108,10 @@ fi
 while IFS= read -r -d '' src_file; do
   rel="${src_file#"$SRC"/}"
   dest_file="$DEST/$rel"
+  if [[ -n "$unmerged" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$unmerged"; then
+    echo "WARN: not syncing into $DEST/$rel: it has an unresolved merge conflict" >&2
+    continue
+  fi
   if [[ -n "$tracked" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$tracked" \
     && ! grep -qxF ".claude/agent-memory/$rel" <<<"$changed"; then
     continue
@@ -118,10 +125,11 @@ while IFS= read -r -d '' src_file; do
     # and an unchanged index is left byte-identical (no rewrite, no mtime churn).
     # The tmp is named .sync.* so crash litter is skipped by both seed and sync.
     # New non-blank worktree lines not already in main. seen[] is seeded from
-    # main AND accumulates across the worktree file (!seen[$0]++), so a line
+    # main (matched by FILENAME, not NR==FNR, so an empty main index still
+    # counts as main's) AND accumulates across the worktree file (!seen[$0]++), so a line
     # duplicated within the worktree is appended at most once. Empty result =>
     # nothing new => leave main byte-identical (no rewrite, no mtime churn).
-    new_lines="$(awk 'NR==FNR { seen[$0]=1; next } $0 ~ /[^[:space:]]/ && !seen[$0]++' "$dest_file" "$src_file")"
+    new_lines="$(awk 'FILENAME == ARGV[1] { seen[$0]=1; next } $0 ~ /[^[:space:]]/ && !seen[$0]++' "$dest_file" "$src_file")"
     if [[ -n "$new_lines" ]]; then
       SYNC_TMP="$(dirname "$dest_file")/.sync.tmp.$$"
       cp "$dest_file" "$SYNC_TMP"

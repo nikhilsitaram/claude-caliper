@@ -297,6 +297,34 @@ git -C "$fix" worktree add -q "$fix/wt" -b wt
 "$SCRIPT" "$fix/wt"
 check_eq "tr3: main's uncommitted edit survives (non-ASCII name)" "v2 uncommitted in main" "$(cat "$fix/.claude/agent-memory/agent-x/café.md")"
 
+# Test tr4 (tracked memory): a main path git lists as unmerged (an autostash
+# pop that conflicted) is left for the user, never overwritten or appended to.
+fix="$(new_tracked_fixture tr4)"
+git -C "$fix" checkout -q -b side
+echo "side" > "$fix/.claude/agent-memory/agent-x/x.md"
+git -C "$fix" -c commit.gpgsign=false commit -qam side
+git -C "$fix" checkout -q main
+echo "main" > "$fix/.claude/agent-memory/agent-x/x.md"
+git -C "$fix" -c commit.gpgsign=false commit -qam main
+git -C "$fix" merge -q side >/dev/null 2>&1 || true
+check "tr4: precondition: x.md is unmerged" test -n "$(git -C "$fix" ls-files -u)"
+before="$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
+git -C "$fix" worktree add -q "$fix/wt" -b wt side 2>/dev/null
+sleep 1
+echo "newer from the worktree" > "$fix/wt/.claude/agent-memory/agent-x/x.md"
+err="$("$SCRIPT" "$fix/wt" 2>&1)" || true
+check_eq "tr4: conflicted main note untouched" "$before" "$(cat "$fix/.claude/agent-memory/agent-x/x.md")"
+check "tr4: warns, naming the file" grep -q "agent-x/x.md" <<<"$err"
+
+# Test t2h: an empty main index still receives the worktree's new lines (an
+# empty first input must not make the merge read the worktree file as main's).
+fix="$(new_fixture t2h)"
+mkdir -p "$fix/.claude/agent-memory/agent-x" "$fix/wt/.claude/agent-memory/agent-x"
+: > "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+printf '# Index\n- [n](n.md)\n' > "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check "t2h: new line reaches an empty main index" grep -qxF -- "- [n](n.md)" "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+
 echo "---"
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

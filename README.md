@@ -539,7 +539,7 @@ When the PR lands, pr-merge pulls main with `--autostash`. It drops untracked no
 - An untracked note in main that differs from the incoming copy aborts the pull. It's left for you.
 - A memory file whose merge conflicts on the pull. pr-merge leaves it, and the kept stash, for you to resolve.
 
-Add this line to `.gitattributes` so concurrent index edits, the usual source of conflicts, union-merge instead:
+If sessions run in parallel, add this line to `.gitattributes`. Without it, two sessions' index edits conflict on nearly every merge, and pr-merge stops on each one. With it, they union-merge:
 
 ```gitattributes
 .claude/agent-memory/**/MEMORY.md merge=union
