@@ -89,7 +89,7 @@ task() {
 finish() {
   local phase="$1/.claude/worktrees/phase-a" id="$2"
   local wt="$phase/.claude/worktrees/$id"
-  "$SCRIPT" "$wt" "$phase" "chore($id): agent memory" >/dev/null || return 1
+  "$SCRIPT" "$wt" "chore($id): agent memory" "$phase" >/dev/null || return 1
   git -C "$phase" merge -q --no-edit "$id" >/dev/null || return 1
   "$CLEAR" "$wt" || return 1
   git -C "$phase" worktree remove "$wt" || return 1
@@ -102,7 +102,7 @@ finish() {
 fix="$(new_fixture t1 tracked)"
 task "$fix" a1 alpha
 phase="$fix/.claude/worktrees/phase-a"; wt="$phase/.claude/worktrees/a1"
-out="$("$SCRIPT" "$wt" "$phase" "chore(a1): agent memory" 2>&1)" && rc=0 || rc=$?
+out="$("$SCRIPT" "$wt" "chore(a1): agent memory" "$phase" 2>&1)" && rc=0 || rc=$?
 check_eq "t1: exits 0" "0" "$rc"
 check_eq "t1: task worktree clean" "" "$(git -C "$wt" status --porcelain)"
 check_eq "t1: commit subject" "chore(a1): agent memory" "$(git -C "$wt" log -1 --format=%s)"
@@ -123,7 +123,7 @@ git -C "$phase" worktree add -q "$phase/.claude/worktrees/a1" -b a1
 "$SEED" "$phase/.claude/worktrees/a1"
 wt="$phase/.claude/worktrees/a1"
 before="$(git -C "$wt" rev-parse HEAD)"
-check "t2: exits 0" "$SCRIPT" "$wt" "$phase" "chore(a1): agent memory"
+check "t2: exits 0" "$SCRIPT" "$wt" "chore(a1): agent memory" "$phase"
 check_eq "t2: no commit made" "$before" "$(git -C "$wt" rev-parse HEAD)"
 
 # Test 3: memory the repo doesn't track: no commit, and the existing clear +
@@ -133,7 +133,7 @@ task "$fix" a1 alpha
 phase="$fix/.claude/worktrees/phase-a"
 wt="$phase/.claude/worktrees/a1"
 before="$(git -C "$wt" rev-parse HEAD)"
-check "t3: exits 0" "$SCRIPT" "$wt" "$phase" "chore(a1): agent memory"
+check "t3: exits 0" "$SCRIPT" "$wt" "chore(a1): agent memory" "$phase"
 check_eq "t3: no commit made" "$before" "$(git -C "$wt" rev-parse HEAD)"
 check_eq "t3: nothing staged" "" "$(git -C "$wt" diff --cached --name-only)"
 finish "$fix" a1 && rc=0 || rc=$?
@@ -148,7 +148,7 @@ phase="$fix/.claude/worktrees/phase-a"; wt="$phase/.claude/worktrees/a1"
 echo "staged" > "$wt/staged.txt"
 git -C "$wt" add staged.txt
 echo "edit" >> "$wt/app.txt"
-check "t4: exits 0" "$SCRIPT" "$wt" "$phase" "chore(a1): agent memory"
+check "t4: exits 0" "$SCRIPT" "$wt" "chore(a1): agent memory" "$phase"
 check_eq "t4: commit holds only memory" "$MEM/MEMORY.md $MEM/alpha.md" "$(git -C "$wt" show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 check_eq "t4: staged leftover still staged" "staged.txt" "$(git -C "$wt" diff --cached --name-only)"
 check_eq "t4: unstaged leftover still unstaged" "app.txt" "$(git -C "$wt" diff --name-only)"
@@ -178,12 +178,13 @@ echo "dirty" >> "$phase/$MEM/old.md"
 before="$(git -C "$fix" rev-parse HEAD)"
 pbefore="$(git -C "$phase" rev-parse HEAD)"
 rc_of() { "$@" >/dev/null 2>&1 && echo 0 || echo $?; }
-check "t6: two arguments are refused" test "$(rc_of "$SCRIPT" "$phase" "x")" -ne 0
-check "t6: the main checkout is refused" test "$(rc_of "$SCRIPT" "$fix" "$phase" "x")" -ne 0
+check "t6: one argument is refused" test "$(rc_of "$SCRIPT" "$phase")" -ne 0
+check "t6: an empty subject is refused" test "$(rc_of "$SCRIPT" "$phase" "")" -ne 0
+check "t6: the main checkout is refused" test "$(rc_of "$SCRIPT" "$fix" "x" "$phase")" -ne 0
 check_eq "t6: main checkout not committed" "$before" "$(git -C "$fix" rev-parse HEAD)"
-check "t6: a non-root worktree is refused" test "$(rc_of "$SCRIPT" "$phase/.claude" "$fix" "x")" -ne 0
-check "t6: a non-root target is refused" test "$(rc_of "$SCRIPT" "$phase" "$fix/.claude" "x")" -ne 0
-check "t6: the worktree as its own target is refused" test "$(rc_of "$SCRIPT" "$phase" "$phase" "x")" -ne 0
+check "t6: a non-root worktree is refused" test "$(rc_of "$SCRIPT" "$phase/.claude" "x")" -ne 0
+check "t6: a non-root target is refused" test "$(rc_of "$SCRIPT" "$phase" "x" "$fix/.claude")" -ne 0
+check "t6: the worktree as its own target is refused" test "$(rc_of "$SCRIPT" "$phase" "x" "$phase")" -ne 0
 check_eq "t6: phase worktree not committed" "$pbefore" "$(git -C "$phase" rev-parse HEAD)"
 
 # Test 7: a sync that can't take its lock commits nothing: main hasn't got
@@ -193,7 +194,7 @@ task "$fix" a1 alpha
 phase="$fix/.claude/worktrees/phase-a"; wt="$phase/.claude/worktrees/a1"
 mkdir -p "$fix/.claude/agent-memory/.sync.lock.d"
 before="$(git -C "$wt" rev-parse HEAD)"
-out="$(AGENT_MEMORY_LOCK_TRIES=1 "$SCRIPT" "$wt" "$phase" "chore(a1): agent memory" 2>&1)" && rc=0 || rc=$?
+out="$(AGENT_MEMORY_LOCK_TRIES=1 "$SCRIPT" "$wt" "chore(a1): agent memory" "$phase" 2>&1)" && rc=0 || rc=$?
 check "t7: exits non-zero" test "$rc" -ne 0
 check_eq "t7: no commit made" "$before" "$(git -C "$wt" rev-parse HEAD)"
 check_eq "t7: nothing staged" "" "$(git -C "$wt" diff --cached --name-only)"
@@ -226,7 +227,7 @@ phase="$fix/.claude/worktrees/phase-a"
 task "$fix" a1 alpha
 wt="$phase/.claude/worktrees/a1"
 echo "edited by a1" > "$wt/$MEM/s.md"
-out="$("$SCRIPT" "$wt" "$phase" "chore(a1): agent memory" 2>&1)" && rc=0 || rc=$?
+out="$("$SCRIPT" "$wt" "chore(a1): agent memory" "$phase" 2>&1)" && rc=0 || rc=$?
 check_eq "t9: exits 0" "0" "$rc"
 check_eq "t9: phase worktree's copy updated" "edited by a1" "$(cat "$phase/$MEM/s.md")"
 check "t9: names the updated copy" grep -q "s.md" <<<"$out"
@@ -262,6 +263,35 @@ finish "$fix" a1 && rc=0 || rc=$?
 check_eq "t11: task finishes" "0" "$rc"
 check_eq "t11: held non-ASCII straggler not committed" "" "$(git -C "$phase" ls-files -- "$MEM/café.md")"
 check_eq "t11: bracketed note committed" "bracket" "$(git -C "$phase" show HEAD:"$MEM/[x].md" 2>/dev/null || true)"
+
+# Test 12: Catch Up (orchestrate parallel-phases.md). Sibling phases B, C and
+# D were seeded with main's straggler. C commits it with its PR (pr-create
+# stages memory) and merges into integrate. D, rebasing as Catch Up did
+# before this fix, aborts on its untracked copy; B commits its memory first
+# (no target) and rebases cleanly.
+fix="$(new_fixture t12 tracked union)"
+echo "straggler" > "$fix/$MEM/s.md"
+git -C "$fix" branch integrate
+for l in b c d; do
+  git -C "$fix" worktree add -q "$fix/.claude/worktrees/phase-$l" -b "phase-$l" integrate
+  "$SEED" "$fix/.claude/worktrees/phase-$l"
+  echo "$l" > "$fix/.claude/worktrees/phase-$l/$l.txt"
+  git -C "$fix/.claude/worktrees/phase-$l" add "$l.txt"
+  git -C "$fix/.claude/worktrees/phase-$l" commit -qm "phase $l"
+done
+"$SCRIPT" "$fix/.claude/worktrees/phase-c" "chore(phase-c): agent memory" >/dev/null
+check_eq "t12: C's PR carries the straggler" "straggler" "$(git -C "$fix/.claude/worktrees/phase-c" show HEAD:"$MEM/s.md" 2>/dev/null || true)"
+git -C "$fix" branch -f integrate phase-c
+out="$(git -C "$fix/.claude/worktrees/phase-d" rebase integrate 2>&1)" && rc=0 || rc=$?
+check "t12: without the commit, Catch Up's rebase aborts" test "$rc" -ne 0
+check "t12: on the untracked straggler" grep -q "untracked working tree files would be overwritten" <<<"$out"
+b="$fix/.claude/worktrees/phase-b"
+out="$("$SCRIPT" "$b" "chore(phase-b): agent memory" 2>&1)" && rc=0 || rc=$?
+check_eq "t12: B's memory commit exits 0" "0" "$rc"
+check "t12: B's rebase succeeds" git -C "$b" rebase -q integrate
+check "t12: B now sits on integrate" git -C "$b" merge-base --is-ancestor integrate HEAD
+check_eq "t12: B is clean" "" "$(git -C "$b" status --porcelain)"
+check_eq "t12: straggler content intact" "straggler" "$(cat "$b/$MEM/s.md")"
 
 echo ""
 echo "Passed: $pass, Failed: $fail"
