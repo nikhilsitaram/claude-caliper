@@ -529,7 +529,13 @@ The design skill sizes the work and routes it into one of three tiers. **Small**
 It uses feature branches, worktrees for isolation, and squash merges. It never commits directly to main. All changes go through PRs.
 
 **Can my repo commit its agent memory?**
-Yes. Each worktree gets a copy of `.claude/agent-memory/`, and new memory is merged back into your main checkout before the worktree is removed. That leaves the main checkout's tracked memory modified and new notes untracked, so commit them as you would any change. Cleanup handles the tracked case. Uncommitted memory edits in a worktree are reverted once they've been merged back. The merge-back is copy-if-newer, so a newer copy already in main wins. pr-merge then pulls main with `--autostash`, dropping untracked notes the merged PR committed byte-for-byte. Two things can still stop that pull. One is an untracked note that differs from the incoming one, which pr-merge reports and leaves for you. The other is a memory file whose merge conflicts. pr-merge reports that too, and no worktree is seeded from the file until you resolve it. Add this line to `.gitattributes` so concurrent index edits, the usual source, union-merge instead of conflicting:
+Yes: its notes ship with the PR. Each worktree starts from its checkout's committed memory, plus any notes your main checkout has that aren't tracked. pr-create and pr-review's fix commits stage new or changed files under `.claude/agent-memory/`, so they reach main through the merge. Meanwhile caliper also merges new memory back into your main checkout, so parallel sessions can share it before merging. When the PR lands, pr-merge pulls main with `--autostash` and drops untracked notes that match the incoming copy byte-for-byte, which leaves main clean. Three cases stop and report instead of guessing:
+
+- A note written after the last push stays uncommitted and blocks the worktree's removal. It has already been merged back into main.
+- An untracked note in main that differs from the incoming copy aborts the pull. It's left for you.
+- A memory file whose merge conflicts. No worktree is seeded from it until you resolve it.
+
+Add this line to `.gitattributes` so concurrent index edits, the usual source of conflicts, union-merge instead:
 
 ```gitattributes
 .claude/agent-memory/**/MEMORY.md merge=union

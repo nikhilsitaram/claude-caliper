@@ -62,6 +62,8 @@ Skip with `--skip-tests` or `-T`. If neither flag was passed, check `caliper-set
 
 Skip this step when the tree is clean (the work is already committed). Otherwise stage specific files (avoid `git add .` to prevent accidental secrets inclusion).
 
+If the repo commits its agent memory (`git ls-files .claude/agent-memory` lists files), also stage new or changed files under `.claude/agent-memory/`. The notes and index lines this work's subagents wrote then reach main through the merge. Left uncommitted, they block the bare `git worktree remove` at cleanup.
+
 **Show staged diff summary before committing.** Create conventional commit with HEREDOC:
 
 ```bash
