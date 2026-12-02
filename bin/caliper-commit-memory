@@ -27,9 +27,11 @@ set -euo pipefail
 #     main's untracked notes into both worktrees, and committing one would
 #     make the merge abort ("untracked working tree files would be
 #     overwritten"). The target's copy ships with its own PR instead. Where
-#     the task's copy is newer (an edit), it replaces the target's, so that
-#     PR carries the edit, not a stale copy; a held MEMORY.md index gets this
-#     worktree's new lines appended instead.
+#     the task's copy is newer (an edit), it replaces the target's (saved
+#     first under the target's git dir), so that PR carries the edit, not a
+#     stale copy; a held MEMORY.md index gets this worktree's new lines
+#     appended instead. A target copy identical to a note the branch already
+#     carries is removed, so the merge can bring it back tracked.
 #   - Only paths under .claude/agent-memory go in the commit; anything else
 #     left in the worktree, staged or not, stays as it was.
 #
@@ -104,20 +106,48 @@ while IFS= read -r -d '' rel; do
     fi
     # Newer, not merely different: seed's cp -p keeps the original mtime, so
     # a sibling task's unedited copy never replaces an edit already copied.
+    # The replaced copy is saved first: an agent working in the target may
+    # have edited it, and the sync above may have overwritten main's copy.
     if [[ "$WORKTREE/$rel" -nt "$TARGET/$rel" ]] && ! cmp -s "$WORKTREE/$rel" "$TARGET/$rel"; then
+      bak="$(git -C "$TARGET" rev-parse --absolute-git-dir)/caliper-commit-memory/$rel"
+      mkdir -p "$(dirname "$bak")"
+      cp -p "$TARGET/$rel" "$bak"
       cp -p "$WORKTREE/$rel" "$TARGET/$rel"
-      echo "UPDATED untracked $TARGET/$rel with this worktree's copy"
+      echo "UPDATED untracked $TARGET/$rel with this worktree's copy (the previous copy is saved at $bak)"
     fi
     continue
   fi
   git -C "$WORKTREE" add -- "$rel"
 done < <(git -C "$WORKTREE" ls-files -z -o --exclude-standard -- "$MEMDIR")
 
-git -C "$WORKTREE" diff --cached --quiet -- "$MEMDIR" && exit 0
-# The pathspec limits the commit to memory, leaving anything else staged.
-git -C "$WORKTREE" commit -q -m "$SUBJECT" -- "$MEMDIR"
-echo "COMMITTED agent memory in $WORKTREE:"
-git -C "$WORKTREE" show --name-only --format= HEAD | sed 's/^/  /'
+committed=0
+if ! git -C "$WORKTREE" diff --cached --quiet -- "$MEMDIR"; then
+  # The pathspec limits the commit to memory, leaving anything else staged.
+  git -C "$WORKTREE" commit -q -m "$SUBJECT" -- "$MEMDIR"
+  committed=1
+  echo "COMMITTED agent memory in $WORKTREE:"
+  git -C "$WORKTREE" show --name-only --format= HEAD | sed 's/^/  /'
+fi
+
+# The branch may already carry a note the target holds untracked: committed
+# by an earlier run of this script before a stopped run re-seeded the target,
+# or by the implementer itself. The merge would refuse the untracked copy, so
+# an identical one is removed (the merge brings it back tracked); a differing
+# one is left, and named, for the caller to surface when the merge stops.
+if [[ -n "$held" ]]; then
+  target_head="$(git -C "$TARGET" rev-parse HEAD)"
+  while IFS= read -r -d '' rel; do
+    grep -qxF -- "$rel" <<<"$held" || continue
+    if [[ "$(git -C "$TARGET" hash-object -- "$rel")" == "$(git -C "$WORKTREE" rev-parse "HEAD:$rel")" ]]; then
+      rm -f -- "$TARGET/$rel"
+      echo "REMOVED untracked $TARGET/$rel (identical to this branch's committed copy)"
+    else
+      echo "WARN: $TARGET/$rel is untracked and differs from this branch's committed copy; the merge will refuse to overwrite it" >&2
+    fi
+  done < <(git -C "$WORKTREE" diff --name-only -z --diff-filter=A "$target_head" HEAD -- "$MEMDIR")
+fi
+
+[[ $committed -eq 1 ]] || exit 0
 
 # Parallel tasks each append to the index; without merge=union the second
 # one's merge conflicts on it. Say so here, before the merge stops on it.

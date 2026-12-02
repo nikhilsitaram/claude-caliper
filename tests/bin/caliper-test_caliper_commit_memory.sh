@@ -355,6 +355,59 @@ check_eq "t15: a1 finishes" "0" "$rc"
 check_eq "t15: held index keeps both pointers" "1 1" "$(grep -cxF -- '- [ya1](ya1.md)' "$phase/$Y/MEMORY.md") $(grep -cxF -- '- [ya2](ya2.md)' "$phase/$Y/MEMORY.md")"
 check_eq "t15: held index stays untracked" "" "$(git -C "$phase" ls-files -- "$Y/MEMORY.md")"
 
+# Test 16: a run stopped after the memory commit, before the merge; the
+# resume re-seeded the phase worktree, which now holds the task's committed
+# note untracked. Re-running removes that identical copy so the merge lands.
+fix="$(new_fixture t16 tracked union)"
+phase="$fix/.claude/worktrees/phase-a"
+task "$fix" a1 alpha
+wt="$phase/.claude/worktrees/a1"
+"$SCRIPT" "$wt" "chore(a1): agent memory" "$phase" >/dev/null
+"$SEED" "$phase"
+check "t16: precondition: phase re-seeded with the committed note" test -f "$phase/$MEM/alpha.md"
+out="$("$SCRIPT" "$wt" "chore(a1): agent memory" "$phase" 2>&1)" && rc=0 || rc=$?
+check_eq "t16: re-run exits 0" "0" "$rc"
+check "t16: reports the removed copy" grep -q "REMOVED untracked .*alpha.md" <<<"$out"
+check "t16: merge lands" git -C "$phase" merge -q --no-edit a1
+
+# Test 17: the implementer committed a seeded straggler itself (git add -A):
+# the phase worktree's identical untracked copy is removed, so the merge
+# lands; a differing copy is left and named.
+fix="$(new_fixture t17 tracked union)"
+echo "straggler" > "$fix/$MEM/s.md"
+echo "other" > "$fix/$MEM/o.md"
+phase="$fix/.claude/worktrees/phase-a"
+"$SEED" "$phase"
+task "$fix" a1 alpha
+wt="$phase/.claude/worktrees/a1"
+git -C "$wt" add -A
+git -C "$wt" commit -qm "a1: add all"
+echo "phase edit" > "$phase/$MEM/o.md"
+out="$("$SCRIPT" "$wt" "chore(a1): agent memory" "$phase" 2>&1)" && rc=0 || rc=$?
+check_eq "t17: exits 0" "0" "$rc"
+check "t17: identical copy removed" test ! -e "$phase/$MEM/s.md"
+check_eq "t17: differing copy left" "phase edit" "$(cat "$phase/$MEM/o.md")"
+check "t17: names the differing copy" grep -q "WARN: .*o.md is untracked and differs" <<<"$out"
+
+# Test 18: a held note edited in the phase worktree, then edited later in
+# the task: the task's copy replaces it, and the phase edit is saved first.
+fix="$(new_fixture t18 tracked union)"
+echo "seed" > "$fix/$MEM/s.md"
+touch -t 202001010000 "$fix/$MEM/s.md"
+phase="$fix/.claude/worktrees/phase-a"
+"$SEED" "$phase"
+task "$fix" a1 alpha
+wt="$phase/.claude/worktrees/a1"
+echo "phase edit" > "$phase/$MEM/s.md"
+touch -t 202101010000 "$phase/$MEM/s.md"
+echo "task edit" > "$wt/$MEM/s.md"
+out="$("$SCRIPT" "$wt" "chore(a1): agent memory" "$phase" 2>&1)" && rc=0 || rc=$?
+check_eq "t18: exits 0" "0" "$rc"
+check_eq "t18: phase copy now the task's" "task edit" "$(cat "$phase/$MEM/s.md")"
+bak="$(git -C "$phase" rev-parse --absolute-git-dir)/caliper-commit-memory/$MEM/s.md"
+check_eq "t18: phase edit saved" "phase edit" "$(cat "$bak" 2>/dev/null || true)"
+check "t18: names where it is saved" grep -qF "$bak" <<<"$out"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

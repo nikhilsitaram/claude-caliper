@@ -449,6 +449,21 @@ check_eq "t17: at origin's $REF tip" "$(git -C "$fix/origin.git" rev-parse "$REF
 check "t17: reports the differing copy set aside" grep -q "REMOVED untracked .*s.md (differs" <<<"$out"
 check_eq "t17: worktree is clean" "" "$(git -C "$INT" status --porcelain)"
 check_eq "t17: main got the edit first" "edited in the integration worktree" "$(cat "$fix/main/$MEM/s.md")"
+# t17d: main's copy is the newer one, so the sync leaves it alone and the
+# integration copy is the only one with its content: the pull lands, and
+# the set-aside copy is kept and named rather than deleted.
+fix="$(int_fixture t17d union)"
+INT="$fix/main/.claude/worktrees/feat"
+echo "integration edit" > "$INT/$MEM/s.md"
+touch -t 202001010000 "$INT/$MEM/s.md"
+echo "main edit" > "$fix/main/$MEM/s.md"
+ref_commit "$fix" "- [s](s.md)" s.md "the phase PR's version"
+out="$(run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
+check_eq "t17d: exits 0" "0" "$rc"
+check "t17d: reports the kept set-aside" grep -q "KEPT set-aside notes in" <<<"$out"
+aside="$(find "$(git -C "$INT" rev-parse --absolute-git-dir)" -maxdepth 1 -name 'caliper-pull-main.*' ! -name '*.pre.*' | head -1)"
+check_eq "t17d: integration copy kept" "integration edit" "$(cat "$aside/$MEM/s.md" 2>/dev/null || true)"
+check_eq "t17d: main's copy untouched" "main edit" "$(cat "$fix/main/$MEM/s.md")"
 fix="$(int_fixture t17c union)"
 INT="$fix/main/.claude/worktrees/feat"
 ref_commit "$fix" "- [up](up.md)"
