@@ -201,6 +201,38 @@ printf -- '---\n---\n' >> "$fix/main/$MEM/MEMORY.md"
 check "t6e: exits 0" run_in "$fix/main" "$SCRIPT"
 check_eq "t6e: local repeats from before the pull survive" "2" "$(grep -cx -- '---' "$fix/main/$MEM/MEMORY.md")"
 
+# Test 6f (issue #359): an earlier back-merge left a pointer's old line in
+# main's working copy, and the pull brings the edited line for that target:
+# upstream's line wins, so the index ends clean at HEAD's.
+fix="$(new_fixture t6f union)"
+upstream_commit "$fix" "- [n](n.md) — new hook (#359: edited)"
+echo "- [n](n.md) — old hook" >> "$fix/main/$MEM/MEMORY.md"
+check "t6f: exits 0" run_in "$fix/main" "$SCRIPT"
+check_eq "t6f: one line for the target, upstream's" "- [n](n.md) — new hook (#359: edited)" "$(grep -F '](n.md)' "$fix/main/$MEM/MEMORY.md")"
+check_eq "t6f: index clean" "" "$(git -C "$fix/main" status --porcelain -- "$MEM/MEMORY.md")"
+
+# Test 6g: a local edit of a pointer the pull didn't touch survives, and the
+# line it replaced doesn't come back with the union pop (upstream appended
+# right after it, so the pop keeps both sides of the hunk).
+fix="$(new_fixture t6g union)"
+upstream_commit "$fix" "- [up](up.md)"
+printf '# Index\n- [old](old.md) — reworded\n' > "$fix/main/$MEM/MEMORY.md"
+check "t6g: exits 0" run_in "$fix/main" "$SCRIPT"
+check_eq "t6g: local edit kept, the line it replaced gone" "- [old](old.md) — reworded" "$(grep -F '](old.md)' "$fix/main/$MEM/MEMORY.md")"
+check "t6g: upstream's line added" grep -qxF -- "- [up](up.md)" "$fix/main/$MEM/MEMORY.md"
+
+# Test 6h: a pointer upstream removed while the local copy edited it keeps
+# the local edit: only a target the new HEAD still indexes yields to it.
+fix="$(new_fixture t6h union)"
+git -C "$fix/other" pull -q --rebase
+printf '# Index\n' > "$fix/other/$MEM/MEMORY.md"
+git -C "$fix/other" commit -qam "drop old pointer"
+git -C "$fix/other" push -q origin main 2>/dev/null
+printf '# Index\n- [old](old.md) — local edit\n' > "$fix/main/$MEM/MEMORY.md"
+check "t6h: exits 0" run_in "$fix/main" "$SCRIPT"
+check_eq "t6h: local edit of the removed pointer kept" \
+  "$(printf '# Index\n- [old](old.md) — local edit')" "$(cat "$fix/main/$MEM/MEMORY.md")"
+
 # Test 7: untracked notes upstream doesn't add, and files outside agent
 # memory, are never removed.
 fix="$(new_fixture t7)"
@@ -315,6 +347,24 @@ check "t11: both worktrees removed" test ! -e "$fix/main/pa" -a ! -e "$fix/main/
 check_eq "t11: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
 check_eq "t11: main is clean" "" "$(git -C "$fix/main" status --porcelain -- .claude/agent-memory)"
 check_eq "t11: each pointer indexed once" "1 1" "$(grep -cxF -- '- [alpha](alpha.md)' "$fix/main/$MEM/MEMORY.md") $(grep -cxF -- '- [beta](beta.md)' "$fix/main/$MEM/MEMORY.md")"
+
+# Test 11b (issue #359): the issue's chain. A pane's note and pointer are
+# back-merged into main; the pane then edits the pointer's hook and commits
+# it with its PR; clear's sync skips the committed index (#354); after the
+# merge, the pull leaves main clean with the edited line indexed once.
+fix="$(new_fixture t11b union)"
+git -C "$fix/main" worktree add -q "$fix/main/wt" -b wt
+"$SEED" "$fix/main/wt"
+echo "finding" > "$fix/main/wt/$MEM/n.md"
+echo "- [n](n.md) — old hook" >> "$fix/main/wt/$MEM/MEMORY.md"
+"$SYNC" "$fix/main/wt"
+check "t11b: precondition: main indexes the old hook" grep -qxF -- "- [n](n.md) — old hook" "$fix/main/$MEM/MEMORY.md"
+sed -i.bak 's/old hook/fixed in-PR hook/' "$fix/main/wt/$MEM/MEMORY.md" && rm -f "$fix/main/wt/$MEM/MEMORY.md.bak"
+ship_and_merge wt && rc=0 || rc=$?
+check_eq "t11b: clear, remove and pull succeed" "0" "$rc"
+check_eq "t11b: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
+check_eq "t11b: main is clean" "" "$(git -C "$fix/main" status --porcelain -- .claude/agent-memory)"
+check_eq "t11b: the edited pointer indexed once" "- [n](n.md) — fixed in-PR hook" "$(grep -F '](n.md)' "$fix/main/$MEM/MEMORY.md")"
 
 # Ref form (issue #355): orchestrate fast-forwards its integration worktree
 # with `caliper-pull-main origin integrate/<feature>`. The branch has no
