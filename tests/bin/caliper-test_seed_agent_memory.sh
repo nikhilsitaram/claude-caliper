@@ -130,7 +130,7 @@ check_eq "t7b: newer worktree file survives re-seed" "worktree edit" "$(cat "$fi
 check "t7b: sync lock dir not copied into worktree" test ! -e "$fix/wt/.claude/agent-memory/.sync.lock.d"
 
 # Test 7c: seed never overwrites an existing worktree MEMORY.md, even when main's
-# is newer (the sync-union asymmetry — seed must not clobber an un-synced index).
+# is newer (the sync-merge asymmetry — seed must not clobber an un-synced index).
 fix="$(new_fixture t7c)"
 seed_main "$fix"
 "$SCRIPT" "$fix/wt"

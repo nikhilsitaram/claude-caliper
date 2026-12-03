@@ -17,8 +17,9 @@ set -euo pipefail
 #     replaces main's in place (and any further main lines for that target go)
 #     only when the worktree's side is the newer: main lacks the note, or the
 #     worktree's note wins copy-if-newer below (a tracked, unchanged note that
-#     is skipped never wins), or the two notes' mtimes tie (an index-only
-#     edit) and the worktree's MEMORY.md is newer than main's. Otherwise
+#     is skipped never wins), or the two notes tie (equal mtimes, or a
+#     skipped note identical to main's: an index-only edit) and the
+#     worktree's MEMORY.md is newer than main's. Otherwise
 #     main's line stays: a worktree seeded before another persisted a newer
 #     edit must not undo it. Residual risk of the tie rule: main's line for a
 #     note changed without the note (an index-only edit by another sync, a
@@ -140,6 +141,9 @@ while IFS= read -r -d '' src_file; do
   fi
   if [[ -n "$tracked" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$tracked" \
     && ! grep -qxF ".claude/agent-memory/$rel" <<<"$changed"; then
+    # Its checkout mtime says nothing, but a copy identical to main's is a
+    # tie, so a late index-only reword of its pointer can still land.
+    [[ -f "$dest_file" ]] && cmp -s "$src_file" "$dest_file" && tied+="$rel"$'\n'
     continue
   fi
   mkdir -p "$(dirname "$dest_file")"

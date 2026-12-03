@@ -65,7 +65,7 @@ echo "learned" > "$fix/wt/.claude/agent-memory/agent-x/learned.md"
 check "t1: worktree memory file copied to main" test -f "$fix/.claude/agent-memory/agent-x/learned.md"
 check_eq "t1: content preserved" "learned" "$(cat "$fix/.claude/agent-memory/agent-x/learned.md" 2>/dev/null || true)"
 
-# Test 2: MEMORY.md is union-merged — main's entry AND the worktree's entry survive,
+# Test 2: MEMORY.md is merged — main's entry AND the worktree's (distinct targets) survive,
 # with a single header line.
 fix="$(new_fixture t2)"
 mkdir -p "$fix/.claude/agent-memory/agent-x" "$fix/wt/.claude/agent-memory/agent-x"
@@ -76,7 +76,7 @@ merged="$fix/.claude/agent-memory/agent-x/MEMORY.md"
 check "t2: main entry retained in merged MEMORY.md" grep -q "Main entry" "$merged"
 check "t2: worktree entry added to merged MEMORY.md" grep -q "WT entry" "$merged"
 header_count="$(grep -c '^# Memory Index$' "$merged" 2>/dev/null || echo 0)"
-check_eq "t2: single header after union-merge" "1" "$header_count"
+check_eq "t2: single header after merge" "1" "$header_count"
 
 # Test 2b: an UNCHANGED multi-blank index survives a sync byte-identical — no
 # rewrite, no blank-separator collapse (regression the smoke test caught).
@@ -464,6 +464,17 @@ echo "- [y](y.md)" >> "$fix/wt/.claude/$MD/MEMORY.md"
 "$SCRIPT" "$fix/wt"
 check_eq "k9: main's pointer edit kept, new pointer appended" \
   "$(printf '# Index\n- [x](x.md) — main edit\n- [y](y.md)')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k10 (tracked memory): a late, index-only reword of a pointer whose
+# tracked note is unchanged and identical to main's counts as a note tie, so
+# the newer worktree index wins: main gets the reword, once.
+fix="$(new_tracked_fixture k10)"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+printf '# Index\n- [x](x.md) — late reword\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k10: late reword replaces main's line" \
+  "$(printf '# Index\n- [x](x.md) — late reword')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
 
 # The index key is defined twice (here and in caliper-pull-main): keep in step.
 key_fn() { sed -n "/^KEY_FN='/,/^}'/p" "$1"; }
