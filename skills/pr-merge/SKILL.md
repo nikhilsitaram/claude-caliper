@@ -13,6 +13,14 @@ Merge (squash or rebase) and clean up branches and worktrees.
 
 ### Step 1: Setup
 
+First confirm the caliper bins on PATH match this skill's version. A mid-session plugin update can leave PATH on the old version's `bin/`:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/bin/caliper-skew-check"
+```
+
+Any non-zero exit, 127 included: stop before merging and relay its message. The user restarts Claude Code and reruns pr-merge. Merging first would run cleanup on bins that are missing or stale.
+
 Detect if CWD is inside a worktree — it is when the two printed lines differ (the isolation guard refuses `$(git …)` in a test):
 
 ```bash
@@ -135,7 +143,7 @@ No output: already gone. Otherwise remove the printed path.
   - Refused as not owner (design/implement enter worktrees by `path`): `ExitWorktree` with `action: "keep"` lifts isolation and returns to the main checkout; then remove `$WORKTREE_PATH`.
   - No-op (no worktree session): move the session off the worktree *before* deleting it. Run `cd <MAIN_REPO> && pwd` as its own Bash call (no git in it), with literal paths. A successful `cd` to a directory inside the session's working directories carries over to the next call; with no worktree session the main checkout is one. Continue only if that call succeeded and the next call's cwd is `<MAIN_REPO>`: then run `git worktree remove <WORKTREE_PATH>`. If the `cd` failed or didn't stick, stop the cleanup chain and report both paths. Removing the directory the session is sitting in leaves every later call in a deleted cwd, and safety hooks then refuse all tools until a restart. Don't swap in `git -C <MAIN_REPO> worktree remove …` to avoid the `cd`: that deletes the worktree while the session is still inside it. A separate `cd` call also satisfies setups that forbid `cd … && git …` in one command.
 
-**Main pull** (below): `git worktree prune`, then `caliper-pull-main` as its own Bash call, then `git remote prune origin`. `caliper-pull-main` is `git pull --rebase --autostash`, safe when the repo tracks agent memory that back-merges leave dirty. Its non-zero exit is report-and-continue, not a cleanup failure: any worktree is already removed. Relay its message, which names a kept stash or a file blocking the pull.
+**Main pull** (below): `git worktree prune`, then `caliper-pull-main` as its own Bash call, then `git remote prune origin`. `caliper-pull-main` is `git pull --rebase --autostash`, safe when the repo tracks agent memory that back-merges leave dirty. Its non-zero exit is report-and-continue, not a cleanup failure: any worktree is already removed. Relay its message, which names a kept stash or a file blocking the pull. The one exception is exit 127, which means the session's PATH predates the bin. Stop the main pull and report "plugin updated mid-session: restart Claude Code, then run `caliper-pull-main` in the main checkout". Don't fall back to a plain `git pull`, which drops the agent-memory protection.
 
 **Integration branch** (`IS_INTEGRATION=true`):
 1. Remove remaining phase worktrees (the lookup above, per `phase-X`) — nested ones sit inside the integration worktree, so they go first

@@ -56,6 +56,10 @@ All shell scripts (`bin/*`, `tests/**/*.sh`) must have a `#!/usr/bin/env bash` s
 
 In `hooks/hooks.json`, `command`-type hooks always require a `command` string — even in exec form, where `command` is the *executable* and `args` is its argument vector (e.g. `"command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/x.sh"]`). Putting the script path in `args` with no `command` fails schema validation (`command: expected string, received undefined`) and silently disables every hook.
 
+### Bins and mid-session plugin updates
+
+Skills call bins by bare name, which resolves through the PATH the session started with. After a mid-session plugin update and `/reload-plugins`, skills load from the new version but PATH keeps the old `bin/`. A new bin then exits 127, and an old one may lack a newer flag or fix (#358). `/reload-plugins` doesn't refresh PATH; only a restart does. A skill guards against this by running `"${CLAUDE_PLUGIN_ROOT}/bin/caliper-skew-check"` before its first bin call and stopping on non-zero (pr-merge does). Claude Code substitutes `${CLAUDE_PLUGIN_ROOT}` with the loaded version's root only in a SKILL.md body, not in supporting files the agent Reads. `tests/skills/caliper-test_plugin_root_refs.sh` enforces that. When a skill gets a bin's exit 127, it stops and tells the user to restart; it never swaps in a plain-git fallback that drops the bin's protection.
+
 ### Platform-specific & externally-wired skills
 
 `queue` and `usage-guard` use BSD `date` (`date -r <epoch>`, `date -j -f`) and are **macOS-only** — `date -r` reads a file mtime on GNU/Linux. Their tests guard with `date -r 0 >/dev/null 2>&1` and print `SKIP` rather than fail, so they are intentionally **not** wired into the Linux CI job; run them on macOS. They also depend on a statusline tap (`skills/queue/scripts/statusline-wrapper.sh`) the user must wire into `statusLine` themselves — a plugin can't auto-edit user settings. When a skill needs that kind of out-of-band setup, document it in the skill's `README.md` and gate the dependent path behind a clear error, as `queue` does.
