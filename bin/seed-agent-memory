@@ -73,7 +73,7 @@ while IFS= read -r -d '' src_file; do
   dest_file="$DEST/$rel"
   # Never overwrite an existing MEMORY.md: a subagent may have appended index
   # lines the SubagentStop sync hasn't merged yet, and (unlike a plain memory
-  # file) sync union-merges the index rather than copy-if-newer — so an mtime
+  # file) sync merges the index per pointer rather than copy-if-newer — so an mtime
   # race with another worktree's sync could otherwise let seed clobber A's index
   # with main's. Only populate MEMORY.md into a fresh (absent) worktree copy.
   if [[ "$(basename "$src_file")" == "MEMORY.md" && -e "$dest_file" ]]; then

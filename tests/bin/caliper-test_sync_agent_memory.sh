@@ -65,7 +65,7 @@ echo "learned" > "$fix/wt/.claude/agent-memory/agent-x/learned.md"
 check "t1: worktree memory file copied to main" test -f "$fix/.claude/agent-memory/agent-x/learned.md"
 check_eq "t1: content preserved" "learned" "$(cat "$fix/.claude/agent-memory/agent-x/learned.md" 2>/dev/null || true)"
 
-# Test 2: MEMORY.md is union-merged — main's entry AND the worktree's entry survive,
+# Test 2: MEMORY.md is merged — main's entry AND the worktree's (distinct targets) survive,
 # with a single header line.
 fix="$(new_fixture t2)"
 mkdir -p "$fix/.claude/agent-memory/agent-x" "$fix/wt/.claude/agent-memory/agent-x"
@@ -76,7 +76,7 @@ merged="$fix/.claude/agent-memory/agent-x/MEMORY.md"
 check "t2: main entry retained in merged MEMORY.md" grep -q "Main entry" "$merged"
 check "t2: worktree entry added to merged MEMORY.md" grep -q "WT entry" "$merged"
 header_count="$(grep -c '^# Memory Index$' "$merged" 2>/dev/null || echo 0)"
-check_eq "t2: single header after union-merge" "1" "$header_count"
+check_eq "t2: single header after merge" "1" "$header_count"
 
 # Test 2b: an UNCHANGED multi-blank index survives a sync byte-identical — no
 # rewrite, no blank-separator collapse (regression the smoke test caught).
@@ -325,6 +325,201 @@ mkdir -p "$fix/.claude/agent-memory/agent-x" "$fix/wt/.claude/agent-memory/agent
 printf '# Index\n- [n](n.md)\n' > "$fix/wt/.claude/agent-memory/agent-x/MEMORY.md"
 "$SCRIPT" "$fix/wt"
 check "t2h: new line reaches an empty main index" grep -qxF -- "- [n](n.md)" "$fix/.claude/agent-memory/agent-x/MEMORY.md"
+
+# --- Index lines keyed on their link target (issue #359) ---------------------
+# One line per note: an edited pointer replaces main's line in place when the
+# worktree's note wins copy-if-newer (or main lacks the note; on a tie, when
+# the worktree's index is the newer one), and never otherwise.
+# stamp <[[CC]YY]MMDDhhmm> <file>...: explicit mtimes, as -nt can be second-granular.
+stamp() { local t="$1"; shift; touch -t "$t" "$@"; }
+key_count() { grep -cF "]($1)" "$2" || true; }
+MD="agent-memory/agent-x"
+
+# Test k1: an index line edited (with its note) between two syncs leaves exactly
+# one line for that target in main, the edited one, where the old one was.
+fix="$(new_fixture k1)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+printf '# Index\n- [m](m.md) — main\n' > "$fix/.claude/$MD/MEMORY.md"
+echo "n v1" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [m](m.md) — main\n- [n](n.md) — old hook\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+echo "- [z](z.md) — after n" >> "$fix/.claude/$MD/MEMORY.md"
+echo "n v2" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [m](m.md) — main\n- [n](n.md) — new hook (#359: fixed)\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+merged="$fix/.claude/$MD/MEMORY.md"
+check_eq "k1: one line for the edited target" "1" "$(key_count n.md "$merged")"
+check_eq "k1: edited line replaces the old one in place" \
+  "$(printf '# Index\n- [m](m.md) — main\n- [n](n.md) — new hook (#359: fixed)\n- [z](z.md) — after n')" "$(cat "$merged")"
+
+# Test k2: an index-only edit (the note untouched since the last sync, so the
+# note copies tie) still lands when the worktree's index is the newer one.
+fix="$(new_fixture k2)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — old hook\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+printf '# Index\n- [n](n.md) — reworded hook\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k2: index-only edit replaces main's line" \
+  "$(printf '# Index\n- [n](n.md) — reworded hook')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k3: a stale worktree line (its note older than main's, which another
+# worktree persisted after this one was seeded) leaves main's newer line alone.
+fix="$(new_fixture k3)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n newer" > "$fix/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — newer hook\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/.claude/$MD/"*
+echo "n stale" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — stale hook\n- [w](w.md) — new\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/wt/.claude/$MD/n.md"
+stamp 202601030000 "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k3: main's newer line kept, worktree's new target appended" \
+  "$(printf '# Index\n- [n](n.md) — newer hook\n- [w](w.md) — new')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k4: on a note tie, an older worktree index doesn't overwrite main's line.
+fix="$(new_fixture k4)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n" > "$fix/.claude/$MD/n.md"
+echo "n" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — main hook\n' > "$fix/.claude/$MD/MEMORY.md"
+printf '# Index\n- [n](n.md) — older wt hook\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/n.md" "$fix/wt/.claude/$MD/n.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601030000 "$fix/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k4: main's line kept on a tie with an older worktree index" \
+  "$(printf '# Index\n- [n](n.md) — main hook')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k5: main indexes a note it lacks: the worktree's line (with the note) wins.
+fix="$(new_fixture k5)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+printf '# Index\n- [n](n.md) — dangling\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601030000 "$fix/.claude/$MD/MEMORY.md"
+echo "n" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — real\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+check_eq "k5: worktree's line wins when main lacks the note" \
+  "$(printf '# Index\n- [n](n.md) — real')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k6: lines without a pointer target stay plain union, and so does a
+# prose line that only mentions a note: only list items are keyed.
+fix="$(new_fixture k6)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+printf '# Index\nSee [n](n.md) first.\n- [n](n.md) — hook\n' > "$fix/.claude/$MD/MEMORY.md"
+printf '# Index\nAlso read [n](n.md).\n- plain note line\n- [web](https://example.com/a.md) — link\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k6: unkeyed lines union-merged" \
+  "$(printf '# Index\nSee [n](n.md) first.\n- [n](n.md) — hook\nAlso read [n](n.md).\n- plain note line\n- [web](https://example.com/a.md) — link')" \
+  "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k7: main already holding a stale and a current line for one target (left
+# by the old line union) collapses to the worktree's when its note wins.
+fix="$(new_fixture k7)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n v1" > "$fix/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — stale\n- [m](m.md) — m\n- [n](n.md) — current\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/"*
+echo "n v2" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — current\n- [m](m.md) — m\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+check_eq "k7: duplicate target lines collapse to the worktree's, at the first" \
+  "$(printf '# Index\n- [n](n.md) — current\n- [m](m.md) — m')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k8: a worktree seeded from an index the old line union doubled (stale,
+# then current) can't tell which of its lines is current, so that target
+# stays a plain union: an unrelated append making its index newer must not
+# collapse main's lines to the stale one.
+fix="$(new_fixture k8)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n" > "$fix/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — stale\n- [n](n.md) — current\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/"*
+cp -p "$fix/.claude/$MD/n.md" "$fix/.claude/$MD/MEMORY.md" "$fix/wt/.claude/$MD/"
+echo "- [o](o.md) — unrelated" >> "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k8: both of main's lines kept, the new pointer appended" \
+  "$(printf '# Index\n- [n](n.md) — stale\n- [n](n.md) — current\n- [o](o.md) — unrelated')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k9 (tracked memory): a tracked note unchanged against the worktree's
+# HEAD is skipped, so it never wins (its checkout mtime is fresh): main's
+# uncommitted edit of its pointer stays, while a new pointer is appended.
+fix="$(new_tracked_fixture k9)"
+printf '# Index\n- [x](x.md) — main edit\n' > "$fix/.claude/$MD/MEMORY.md"
+echo "v2 in main" > "$fix/.claude/$MD/x.md"
+stamp 202601010000 "$fix/.claude/$MD/"*
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+echo "y" > "$fix/wt/.claude/$MD/y.md"
+echo "- [y](y.md)" >> "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k9: main's pointer edit kept, new pointer appended" \
+  "$(printf '# Index\n- [x](x.md) — main edit\n- [y](y.md)')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k10 (tracked memory): a late, index-only reword of a pointer whose
+# tracked note is unchanged and identical to main's counts as a note tie, so
+# the newer worktree index wins: main gets the reword, once.
+fix="$(new_tracked_fixture k10)"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+printf '# Index\n- [x](x.md) — late reword\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k10: late reword replaces main's line" \
+  "$(printf '# Index\n- [x](x.md) — late reword')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k11 (tracked memory): a sibling worktree whose index line is still
+# HEAD's (seed leaves tracked files at HEAD) never wins a tie, even with a
+# newer index from an unrelated append: main's uncommitted reword stays.
+fix="$(new_tracked_fixture k11)"
+printf '# Index\n- [x](x.md) — main reword\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+"$REPO_ROOT/bin/seed-agent-memory" "$fix/wt"
+echo "- [y](y.md)" >> "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k11: main's reword kept, sibling's new pointer appended" \
+  "$(printf '# Index\n- [x](x.md) — main reword\n- [y](y.md)')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k12 (tracked memory): a late reword of a pointer whose note the PR
+# itself edited and committed (so main's copy differs until the pull) still
+# lands: a skipped tracked note ties whatever main holds.
+fix="$(new_tracked_fixture k12)"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+echo "v2 from the PR" > "$fix/wt/.claude/$MD/x.md"
+git -C "$fix/wt" -c commit.gpgsign=false commit -qam "PR edits x"
+printf '# Index\n- [x](x.md) — late reword\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k12: late reword replaces main's line" \
+  "$(printf '# Index\n- [x](x.md) — late reword')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k13 (tracked memory): a sibling that edited a note but not its pointer
+# wins copy-if-newer for the note, yet its pointer line is HEAD's, so main's
+# uncommitted reword of that pointer stays.
+fix="$(new_tracked_fixture k13)"
+printf '# Index\n- [x](x.md) — main reword\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/"*
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+echo "v2 from the sibling" > "$fix/wt/.claude/$MD/x.md"
+echo "- [y](y.md)" >> "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k13: sibling's note edit synced" "v2 from the sibling" "$(cat "$fix/.claude/$MD/x.md")"
+check_eq "k13: main's reword kept over the sibling's HEAD line" \
+  "$(printf '# Index\n- [x](x.md) — main reword\n- [y](y.md)')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# The index key is defined twice (here and in caliper-pull-main): keep in step.
+key_fn() { sed -n "/^KEY_FN='/,/^}'/p" "$1"; }
+check "key: sync-agent-memory defines KEY_FN" test -n "$(key_fn "$SCRIPT")"
+check_eq "key: caliper-pull-main's KEY_FN matches sync-agent-memory's" "$(key_fn "$SCRIPT")" "$(key_fn "$REPO_ROOT/bin/caliper-pull-main")"
 
 echo "---"
 echo "Passed: $pass, Failed: $fail"

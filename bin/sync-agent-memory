@@ -11,7 +11,28 @@ set -euo pipefail
 #
 # Merge policy:
 #   - individual memory files: copy-if-newer (never clobber a newer main copy)
-#   - MEMORY.md (the index): union-merge — every unique line from both, single header
+#   - MEMORY.md (the index): one line per note, keyed on a list item's first
+#     link target, `- [Title](note.md) — hook` (issue #359). A target main
+#     lacks is appended. Where both index it differently, the worktree's line
+#     replaces main's in place (and any further main lines for that target go)
+#     only when the worktree's side is the newer: main lacks the note, or the
+#     worktree's note wins copy-if-newer below (a tracked, unchanged note that
+#     is skipped never wins), or the two notes tie (equal mtimes, or a
+#     skipped tracked note main also has: an index-only edit) and the
+#     worktree's MEMORY.md is newer than main's. In every case its line must
+#     not be one the worktree's committed index already holds: that line is
+#     HEAD's, not an edit (a stale main line for a pointer the PR changed is
+#     replaced by caliper-pull-main instead). Otherwise main's line stays:
+#     a worktree seeded before another persisted a newer edit must not undo
+#     it. Residual risk of the tie rule (untracked
+#     memory, where nothing records a line as unedited): main's line for a
+#     note changed without the note (an index-only edit by another sync, a
+#     pull or a hand edit) after this worktree was seeded, and this worktree's
+#     index is newer, which any routine append makes it; its stale line then
+#     wins. A target the worktree indexes more than once (seeded from an
+#     index the old line union doubled) gives no single line to prefer, so it
+#     stays a plain union. Lines without a target (headers, prose, URLs) are
+#     a plain union too. An unchanged index is left byte-identical.
 #   - in a repo that commits its memory: files tracked and unchanged against the
 #     worktree's HEAD are skipped (issue #354)
 # Serialized with a portable mkdir-based lock (flock is absent on macOS, where the
@@ -106,6 +127,12 @@ if [[ -n "$tracked" ]]; then
   changed="$(git -C "$WORKTREE" diff --no-renames --name-only -z HEAD -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || changed=""
 fi
 
+# Notes whose worktree copy is the newer side (copied below, or absent from
+# main), and notes that tie (equal mtimes, or a skipped tracked note main
+# also has): the index merge after the loop keys its choice on them. Recorded before copying, since cp -p evens
+# the mtimes out. Newline lists: bash 3.2 has no associative arrays.
+won="" tied="" indexes=""
+
 # Skip our own control paths (lock dir, tmp files) so they never round-trip into
 # main and get re-seeded into worktrees.
 while IFS= read -r -d '' src_file; do
@@ -118,36 +145,95 @@ while IFS= read -r -d '' src_file; do
   fi
   if [[ -n "$tracked" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$tracked" \
     && ! grep -qxF ".claude/agent-memory/$rel" <<<"$changed"; then
+    # Its checkout mtime says nothing either way, so it ties: a late reword of
+    # its pointer can still land (main's copy may be older, from before the
+    # PR edited the note), while the committed-line check in the merge keeps
+    # HEAD's unedited line from beating main's.
+    [[ -f "$dest_file" ]] && tied+="$rel"$'\n'
     continue
   fi
   mkdir -p "$(dirname "$dest_file")"
 
   if [[ "$(basename "$src_file")" == "MEMORY.md" && -f "$dest_file" ]]; then
-    # Union-merge the index without disturbing main's formatting: keep main's
-    # file verbatim, then append only the worktree's non-blank lines that main
-    # lacks (new pointers a subagent added). Blank separators are never touched,
-    # and an unchanged index is left byte-identical (no rewrite, no mtime churn).
-    # The tmp is named .sync.* so crash litter is skipped by both seed and sync.
-    # New non-blank worktree lines not already in main. seen[] is seeded from
-    # main (matched by FILENAME, not NR==FNR, so an empty main index still
-    # counts as main's) AND accumulates across the worktree file (!seen[$0]++), so a line
-    # duplicated within the worktree is appended at most once. Empty result =>
-    # nothing new => leave main byte-identical (no rewrite, no mtime churn).
-    new_lines="$(awk 'FILENAME == ARGV[1] { seen[$0]=1; next } $0 ~ /[^[:space:]]/ && !seen[$0]++' "$dest_file" "$src_file")"
-    if [[ -n "$new_lines" ]]; then
-      SYNC_TMP="$(dirname "$dest_file")/.sync.tmp.$$"
-      cp "$dest_file" "$SYNC_TMP"
-      # Guarantee a trailing newline before appending, else the first new line
-      # glues onto main's last line when main's file lacks one.
-      [[ -n "$(tail -c1 "$SYNC_TMP")" ]] && printf '\n' >> "$SYNC_TMP"
-      printf '%s\n' "$new_lines" >> "$SYNC_TMP"
-      mv "$SYNC_TMP" "$dest_file"
-      SYNC_TMP=""
-    fi
+    indexes+="$rel"$'\n'
   elif [[ ! -e "$dest_file" || "$src_file" -nt "$dest_file" ]]; then
+    won+="$rel"$'\n'
     cp -p "$src_file" "$dest_file"
+  elif [[ ! "$dest_file" -nt "$src_file" ]]; then
+    tied+="$rel"$'\n'
   fi
 done < <(find "$SRC" -type f -not -path '*/.sync.*' -print0)
+
+# key(line): a list item's first link target when it names a relative .md
+# note, else "" (headers, prose, URLs: plain union). The first link, as a
+# hook may hold parentheses of its own. POSIX awk only (mawk, BWK, gawk).
+KEY_FN='function key(s,  t) {
+  if (s !~ /^[[:space:]]*[-*+][[:space:]]/ || !match(s, /\]\([^)]*\)/)) return ""
+  t = substr(s, RSTART + 2, RLENGTH - 3)
+  sub(/^\.\//, "", t)
+  if (t ~ /:/ || t ~ /^[\/#]/ || t !~ /\.md$/) return ""
+  return t
+}'
+
+# Merge each index (policy in the header). The awk reads the targets whose
+# worktree side is newer, the worktree's committed index (empty when
+# untracked), main's index, then the worktree's, and prints the merged index
+# only when something changed, so an empty result leaves main's file
+# byte-identical (no rewrite, no mtime churn). FILENAME, not NR==FNR, so an
+# empty input still counts as its own file. A line repeated in the worktree
+# is added at most once; blank lines are never added.
+while IFS= read -r rel; do
+  [[ -n "$rel" ]] || continue
+  src_file="$SRC/$rel" dest_file="$DEST/$rel"
+  cmp -s "$src_file" "$dest_file" && continue
+  dir="$(dirname "$rel")"
+  winners=""
+  while IFS= read -r k; do
+    note="$k"; [[ "$dir" == "." ]] || note="$dir/$k"
+    if [[ ! -e "$DEST/$note" ]] || grep -qxF -- "$note" <<<"$won" \
+      || { grep -qxF -- "$note" <<<"$tied" && [[ "$src_file" -nt "$dest_file" ]]; }; then
+      winners+="$k"$'\n'
+    fi
+  done < <(awk "$KEY_FN"' { k = key($0); if (k != "") print k }' "$src_file")
+  # The tmp is named .sync.* so crash litter is skipped by both seed and sync.
+  SYNC_TMP="$(dirname "$dest_file")/.sync.tmp.$$"
+  # A line the worktree's committed index holds is HEAD's (seed leaves
+  # tracked files at HEAD), not an edit, so it never replaces main's line:
+  # a sibling's note edit or unrelated append must not undo main's reword.
+  awk "$KEY_FN"'
+    FILENAME == ARGV[1] { win[$0] = 1; next }
+    FILENAME == ARGV[2] { committed[$0] = 1; next }
+    FILENAME == ARGV[3] {
+      m[++n] = $0; seen[$0] = 1; k = key($0)
+      if (k != "") { cnt[k]++; if (!(k in first)) first[k] = n; has[k, $0] = 1 }
+      next
+    }
+    !/[^[:space:]]/ { next }
+    { w[++nw] = $0; k = key($0); if (k != "") wcnt[k]++ }
+    END {
+      for (i = 1; i <= nw; i++) {
+        l = w[i]; k = key(l)
+        if (k == "" || wcnt[k] > 1 || !(k in first)) { if (!seen[l]++) add[++a] = l; continue }
+        if (!(k in win) || (l in committed)) continue
+        if (cnt[k] == 1 && ((k, l) in has)) continue
+        repl[k] = l; changed = 1
+      }
+      if (!changed && !a) exit
+      for (i = 1; i <= n; i++) {
+        k = key(m[i])
+        if (k == "" || !(k in repl)) print m[i]
+        else if (i == first[k]) print repl[k]
+      }
+      for (j = 1; j <= a; j++) print add[j]
+    }' <(printf '%s' "$winners") <(git -C "$WORKTREE" show "HEAD:.claude/agent-memory/$rel" 2>/dev/null) \
+      "$dest_file" "$src_file" > "$SYNC_TMP"
+  if [[ -s "$SYNC_TMP" ]]; then
+    mv "$SYNC_TMP" "$dest_file"
+  else
+    rm -f "$SYNC_TMP"
+  fi
+  SYNC_TMP=""
+done <<<"$indexes"
 
 if [[ $held -eq 1 ]]; then
   echo "ERROR: some memory was not synced (unresolved conflicts in $DEST)" >&2
