@@ -11,8 +11,10 @@
 # there (exit 127) or an old one that lacks a newer flag or fix.
 #
 # Compares version directories, not single bins, so it catches both: the
-# caliper bin dir on PATH is located through caliper-main-root, which every
-# version ships (an old version predates this script itself).
+# caliper bin dir on PATH is located through caliper-main-root, not this
+# script's own name, which older versions lack. Every release of the plugin
+# under its "caliper" id (3.0+) ships caliper-main-root (added in 2.4.1); a
+# pre-rename install is a different plugin id and can't update into this one.
 #
 # Exit: 0 PATH resolves caliper bins from this script's own directory
 #       1 PATH resolves them from another directory (version skew: restart)

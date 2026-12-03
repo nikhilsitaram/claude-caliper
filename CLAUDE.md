@@ -58,7 +58,7 @@ In `hooks/hooks.json`, `command`-type hooks always require a `command` string â€
 
 ### Bins and mid-session plugin updates
 
-Bare bin names resolve through the PATH the session started with, which can lag the loaded skills after a mid-session plugin update (#358). A skill guards this by running `"${CLAUDE_PLUGIN_ROOT}/bin/caliper-skew-check"` first and stopping on exit 1 or 2, as pr-merge does (its own 127 means the path wasn't substituted: warn and continue); Claude Code substitutes that variable only in SKILL.md bodies (`tests/skills/caliper-test_plugin_root_refs.sh` enforces it). On a bin's exit 127, stop and tell the user to restart rather than swap in a fallback that drops the bin's protection.
+Bare bin names resolve through the PATH the session started with, which can lag the loaded skills after a mid-session plugin update (#358). A skill guards this by running `"${CLAUDE_PLUGIN_ROOT}/bin/caliper-skew-check"` first and stopping on exit 1 or 2, as pr-merge does (its own 127 means the path wasn't substituted: warn and continue); Claude Code substitutes that variable in SKILL.md bodies but not in supporting files a skill Reads (`tests/skills/caliper-test_plugin_root_refs.sh` enforces it for `skills/`; agent bodies are documented as substituted but unverified here). On a bin's exit 127, stop and tell the user to restart rather than swap in a fallback that drops the bin's protection.
 
 ### Platform-specific & externally-wired skills
 
