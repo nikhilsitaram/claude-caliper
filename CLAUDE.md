@@ -56,6 +56,10 @@ All shell scripts (`bin/*`, `tests/**/*.sh`) must have a `#!/usr/bin/env bash` s
 
 In `hooks/hooks.json`, `command`-type hooks always require a `command` string — even in exec form, where `command` is the *executable* and `args` is its argument vector (e.g. `"command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/x.sh"]`). Putting the script path in `args` with no `command` fails schema validation (`command: expected string, received undefined`) and silently disables every hook.
 
+### Bins and mid-session plugin updates
+
+Bare bin names resolve through the PATH the session started with, which can lag the loaded skills after a mid-session plugin update (#358). A skill guards this by running `"${CLAUDE_PLUGIN_ROOT}/bin/caliper-skew-check"` first and stopping on exit 1 or 2, as pr-merge does (its own 127 means the path wasn't substituted: warn and continue); Claude Code substitutes that variable in SKILL.md bodies but not in supporting files a skill Reads (`tests/skills/caliper-test_plugin_root_refs.sh` enforces it for `skills/`; agent bodies are documented as substituted but unverified here). On a bin's exit 127, stop and tell the user to restart rather than swap in a fallback that drops the bin's protection.
+
 ### Platform-specific & externally-wired skills
 
 `queue` and `usage-guard` use BSD `date` (`date -r <epoch>`, `date -j -f`) and are **macOS-only** — `date -r` reads a file mtime on GNU/Linux. Their tests guard with `date -r 0 >/dev/null 2>&1` and print `SKIP` rather than fail, so they are intentionally **not** wired into the Linux CI job; run them on macOS. They also depend on a statusline tap (`skills/queue/scripts/statusline-wrapper.sh`) the user must wire into `statusLine` themselves — a plugin can't auto-edit user settings. When a skill needs that kind of out-of-band setup, document it in the skill's `README.md` and gate the dependent path behind a clear error, as `queue` does.

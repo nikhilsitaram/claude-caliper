@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# caliper-skew-check — fail when the Bash PATH holds a different caliper
+# version's bin/ than the one whose skills are loaded (issue #358).
+#
+# Skills call this by absolute path, "${CLAUDE_PLUGIN_ROOT}/bin/caliper-skew-check":
+# Claude Code substitutes ${CLAUDE_PLUGIN_ROOT} in a SKILL.md body with the
+# loaded plugin version's root when the skill is invoked. Bare bin names, by
+# contrast, resolve through the PATH the session started with. After a
+# mid-session plugin update, skills can load from the new
+# version while PATH keeps the old bin/, so a skill can call a bin that isn't
+# there (exit 127) or an old one that lacks a newer flag or fix.
+#
+# Compares version directories, not single bins, so it catches both: the
+# caliper bin dir on PATH is located through caliper-main-root, not this
+# script's own name, which older versions lack. Every release of the plugin
+# under its "caliper" id (3.0+) ships caliper-main-root (added in 2.4.1); a
+# pre-rename install is a different plugin id and can't update into this one.
+#
+# Exit: 0 PATH resolves caliper bins from this script's own directory
+#       1 PATH resolves them from another directory (version skew: restart)
+#       2 no caliper bins on PATH at all
+set -euo pipefail
+
+SENTINEL=caliper-main-root
+
+self_dir="$(cd "${BASH_SOURCE[0]%/*}" && pwd -P)"
+
+if ! found="$(command -v "$SENTINEL")"; then
+  echo "caliper-skew-check: caliper's bins are not on the Bash PATH (skills load from $self_dir)." >&2
+  echo "The version the session started with may have been removed, or the plugin is disabled: restart Claude Code, and if that doesn't fix it, check the plugin is enabled." >&2
+  exit 2
+fi
+path_dir="$(cd "${found%/*}" && pwd -P)"
+
+if [[ "$path_dir" == "$self_dir" ]]; then
+  echo "caliper-skew-check: OK ($self_dir)"
+  exit 0
+fi
+
+cat >&2 <<EOF
+caliper-skew-check: the Bash PATH resolves caliper bins from another directory.
+  skills load from: $self_dir
+  Bash PATH has:    $path_dir
+Bare caliper commands would run those bins, which may be missing or stale.
+Likely the plugin updated mid-session: restart Claude Code (/reload-plugins
+may not refresh the Bash PATH). If it persists after a restart, another
+caliper bin dir (a dev checkout or second install) is ahead on PATH: remove it.
+EOF
+exit 1
