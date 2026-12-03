@@ -25,7 +25,7 @@ self_dir="$(cd "${BASH_SOURCE[0]%/*}" && pwd -P)"
 
 if ! found="$(command -v "$SENTINEL")"; then
   echo "caliper-skew-check: caliper's bins are not on the Bash PATH (skills load from $self_dir)." >&2
-  echo "Check that the caliper plugin is enabled, then restart Claude Code." >&2
+  echo "The version the session started with may have been removed, or the plugin is disabled: restart Claude Code, and if that doesn't fix it, check the plugin is enabled." >&2
   exit 2
 fi
 path_dir="$(cd "${found%/*}" && pwd -P)"
@@ -36,10 +36,12 @@ if [[ "$path_dir" == "$self_dir" ]]; then
 fi
 
 cat >&2 <<EOF
-caliper-skew-check: plugin updated mid-session: restart Claude Code.
+caliper-skew-check: the Bash PATH resolves caliper bins from another directory.
   skills load from: $self_dir
   Bash PATH has:    $path_dir
-Bare caliper commands would run the other version's bins (missing or stale).
-Restart rather than /reload-plugins, which may not refresh the Bash PATH.
+Bare caliper commands would run those bins, which may be missing or stale.
+Likely the plugin updated mid-session: restart Claude Code (/reload-plugins
+may not refresh the Bash PATH). If it persists after a restart, another
+caliper bin dir (a dev checkout or second install) is ahead on PATH: remove it.
 EOF
 exit 1

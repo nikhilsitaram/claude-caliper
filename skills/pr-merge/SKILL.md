@@ -19,7 +19,7 @@ Confirm PATH's caliper bins match this skill's version (a mid-session plugin upd
 "${CLAUDE_PLUGIN_ROOT}/bin/caliper-skew-check"
 ```
 
-Non-zero: stop (before merging, or before cleanup if already merged) and relay it. Exit 1 asks for a Claude Code restart, 2 means no caliper bins on PATH, 127 means the check itself couldn't run.
+Exit 1 or 2: stop (before merging, or before cleanup if already merged) and relay its message. Exit 127 means the check couldn't run (its path wasn't substituted): say so and continue, since Step 3's `caliper-pull-main` 127 rule still guards the pull.
 
 Detect if CWD is inside a worktree — it is when the two printed lines differ (the isolation guard refuses `$(git …)` in a test):
 
