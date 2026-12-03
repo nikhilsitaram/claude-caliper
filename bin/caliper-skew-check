@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# caliper-skew-check — fail when the Bash PATH holds a different caliper
+# version's bin/ than the one whose skills are loaded (issue #358).
+#
+# Skills call this by absolute path, "${CLAUDE_PLUGIN_ROOT}/bin/caliper-skew-check":
+# Claude Code substitutes ${CLAUDE_PLUGIN_ROOT} in a SKILL.md body with the
+# loaded plugin version's root when the skill is invoked. Bare bin names, by
+# contrast, resolve through the PATH the session started with. After a
+# mid-session plugin update and /reload-plugins, skills load from the new
+# version while PATH keeps the old bin/, so a skill can call a bin that isn't
+# there (exit 127) or an old one that lacks a newer flag or fix.
+#
+# Compares version directories, not single bins, so it catches both: the
+# caliper bin dir on PATH is located through caliper-main-root, which every
+# version ships (an old version predates this script itself).
+#
+# Exit: 0 PATH resolves caliper bins from this script's own directory
+#       1 PATH resolves them from another directory (version skew: restart)
+#       2 no caliper bins on PATH at all
+set -euo pipefail
+
+SENTINEL=caliper-main-root
+
+self_dir="$(cd "${BASH_SOURCE[0]%/*}" && pwd -P)"
+
+if ! found="$(command -v "$SENTINEL")"; then
+  echo "caliper-skew-check: caliper's bins are not on the Bash PATH (skills load from $self_dir)." >&2
+  echo "Check that the caliper plugin is enabled, then restart Claude Code." >&2
+  exit 2
+fi
+path_dir="$(cd "${found%/*}" && pwd -P)"
+
+if [[ "$path_dir" == "$self_dir" ]]; then
+  echo "caliper-skew-check: OK ($self_dir)"
+  exit 0
+fi
+
+cat >&2 <<EOF
+caliper-skew-check: plugin updated mid-session: restart Claude Code.
+  skills load from: $self_dir
+  Bash PATH has:    $path_dir
+Bare caliper commands would run the other version's bins (missing or stale).
+/reload-plugins does not refresh the Bash PATH; only a restart does.
+EOF
+exit 1
