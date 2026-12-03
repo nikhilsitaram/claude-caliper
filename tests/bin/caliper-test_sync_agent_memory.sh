@@ -435,6 +435,41 @@ stamp 202601020000 "$fix/wt/.claude/$MD/"*
 check_eq "k7: duplicate target lines collapse to the worktree's, at the first" \
   "$(printf '# Index\n- [n](n.md) — current\n- [m](m.md) — m')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
 
+# Test k8: a worktree seeded from an index the old line union doubled (stale,
+# then current) can't tell which of its lines is current, so that target
+# stays a plain union: an unrelated append making its index newer must not
+# collapse main's lines to the stale one.
+fix="$(new_fixture k8)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n" > "$fix/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — stale\n- [n](n.md) — current\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/"*
+cp -p "$fix/.claude/$MD/n.md" "$fix/.claude/$MD/MEMORY.md" "$fix/wt/.claude/$MD/"
+echo "- [o](o.md) — unrelated" >> "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k8: both of main's lines kept, the new pointer appended" \
+  "$(printf '# Index\n- [n](n.md) — stale\n- [n](n.md) — current\n- [o](o.md) — unrelated')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k9 (tracked memory): a tracked note unchanged against the worktree's
+# HEAD is skipped, so it never wins (its checkout mtime is fresh): main's
+# uncommitted edit of its pointer stays, while a new pointer is appended.
+fix="$(new_tracked_fixture k9)"
+printf '# Index\n- [x](x.md) — main edit\n' > "$fix/.claude/$MD/MEMORY.md"
+echo "v2 in main" > "$fix/.claude/$MD/x.md"
+stamp 202601010000 "$fix/.claude/$MD/"*
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+echo "y" > "$fix/wt/.claude/$MD/y.md"
+echo "- [y](y.md)" >> "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k9: main's pointer edit kept, new pointer appended" \
+  "$(printf '# Index\n- [x](x.md) — main edit\n- [y](y.md)')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# The index key is defined twice (here and in caliper-pull-main): keep in step.
+key_fn() { sed -n "/^KEY_FN='/,/^}'/p" "$1"; }
+check "key: sync-agent-memory defines KEY_FN" test -n "$(key_fn "$SCRIPT")"
+check_eq "key: caliper-pull-main's KEY_FN matches sync-agent-memory's" "$(key_fn "$SCRIPT")" "$(key_fn "$REPO_ROOT/bin/caliper-pull-main")"
+
 echo "---"
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

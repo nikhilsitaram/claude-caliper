@@ -20,11 +20,14 @@ set -euo pipefail
 #     is skipped never wins), or the two notes' mtimes tie (an index-only
 #     edit) and the worktree's MEMORY.md is newer than main's. Otherwise
 #     main's line stays: a worktree seeded before another persisted a newer
-#     edit must not undo it. Residual risk of the tie rule: another worktree
-#     changed only that line after this one was seeded, and this one later
-#     touched its index for any reason; its stale line then wins. Lines
-#     without a target (headers, prose, URLs) are a plain union. An
-#     unchanged index is left byte-identical.
+#     edit must not undo it. Residual risk of the tie rule: main's line for a
+#     note changed without the note (an index-only edit by another sync, a
+#     pull or a hand edit) after this worktree was seeded, and this worktree's
+#     index is newer, which any routine append makes it; its stale line then
+#     wins. A target the worktree indexes more than once (seeded from an
+#     index the old line union doubled) gives no single line to prefer, so it
+#     stays a plain union. Lines without a target (headers, prose, URLs) are
+#     a plain union too. An unchanged index is left byte-identical.
 #   - in a repo that commits its memory: files tracked and unchanged against the
 #     worktree's HEAD are skipped (issue #354)
 # Serialized with a portable mkdir-based lock (flock is absent on macOS, where the
@@ -191,16 +194,14 @@ while IFS= read -r rel; do
       next
     }
     !/[^[:space:]]/ { next }
-    {
-      k = key($0)
-      if (k == "") { if (!seen[$0]++) add[++a] = $0; next }
-      if (k in done) next
-      done[k] = 1
-      if (!(k in first)) { add[++a] = $0; next }
-      if (!(k in win) || (cnt[k] == 1 && ((k, $0) in has))) next
-      repl[k] = $0; changed = 1
-    }
+    { w[++nw] = $0; k = key($0); if (k != "") wcnt[k]++ }
     END {
+      for (i = 1; i <= nw; i++) {
+        l = w[i]; k = key(l)
+        if (k == "" || wcnt[k] > 1 || !(k in first)) { if (!seen[l]++) add[++a] = l; continue }
+        if (!(k in win) || (cnt[k] == 1 && ((k, l) in has))) continue
+        repl[k] = l; changed = 1
+      }
       if (!changed && !a) exit
       for (i = 1; i <= n; i++) {
         k = key(m[i])
