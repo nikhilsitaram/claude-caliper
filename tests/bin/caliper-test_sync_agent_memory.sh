@@ -476,6 +476,19 @@ stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
 check_eq "k10: late reword replaces main's line" \
   "$(printf '# Index\n- [x](x.md) — late reword')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
 
+# Test k11 (tracked memory): a sibling worktree whose index line is still
+# HEAD's (seed leaves tracked files at HEAD) never wins a tie, even with a
+# newer index from an unrelated append: main's uncommitted reword stays.
+fix="$(new_tracked_fixture k11)"
+printf '# Index\n- [x](x.md) — main reword\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+"$REPO_ROOT/bin/seed-agent-memory" "$fix/wt"
+echo "- [y](y.md)" >> "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k11: main's reword kept, sibling's new pointer appended" \
+  "$(printf '# Index\n- [x](x.md) — main reword\n- [y](y.md)')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
 # The index key is defined twice (here and in caliper-pull-main): keep in step.
 key_fn() { sed -n "/^KEY_FN='/,/^}'/p" "$1"; }
 check "key: sync-agent-memory defines KEY_FN" test -n "$(key_fn "$SCRIPT")"
