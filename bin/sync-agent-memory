@@ -18,7 +18,7 @@ set -euo pipefail
 #     only when the worktree's side is the newer: main lacks the note, or the
 #     worktree's note wins copy-if-newer below (a tracked, unchanged note that
 #     is skipped never wins), or the two notes tie (equal mtimes, or a
-#     skipped note identical to main's: an index-only edit), the worktree's
+#     skipped tracked note main also has: an index-only edit), the worktree's
 #     MEMORY.md is newer than main's, and its line isn't one the worktree's
 #     committed index already holds (that line is HEAD's, not an edit).
 #     Otherwise main's line stays: a worktree seeded before another persisted
@@ -126,9 +126,8 @@ if [[ -n "$tracked" ]]; then
 fi
 
 # Notes whose worktree copy is the newer side (copied below, or absent from
-# main), and notes that tie (equal mtimes, or a skipped tracked copy
-# identical to main's): the index merge after the
-# loop keys its choice on them. Recorded before copying, since cp -p evens
+# main), and notes that tie (equal mtimes, or a skipped tracked note main
+# also has): the index merge after the loop keys its choice on them. Recorded before copying, since cp -p evens
 # the mtimes out. Newline lists: bash 3.2 has no associative arrays.
 won="" tied="" indexes=""
 
@@ -144,9 +143,11 @@ while IFS= read -r -d '' src_file; do
   fi
   if [[ -n "$tracked" ]] && grep -qxF ".claude/agent-memory/$rel" <<<"$tracked" \
     && ! grep -qxF ".claude/agent-memory/$rel" <<<"$changed"; then
-    # Its checkout mtime says nothing, but a copy identical to main's is a
-    # tie, so a late index-only reword of its pointer can still land.
-    [[ -f "$dest_file" ]] && cmp -s "$src_file" "$dest_file" && tied+="$rel"$'\n'
+    # Its checkout mtime says nothing either way, so it ties: a late reword of
+    # its pointer can still land (main's copy may be older, from before the
+    # PR edited the note), while the committed-line check in the merge keeps
+    # HEAD's unedited line from beating main's.
+    [[ -f "$dest_file" ]] && tied+="$rel"$'\n'
     continue
   fi
   mkdir -p "$(dirname "$dest_file")"
@@ -163,7 +164,7 @@ done < <(find "$SRC" -type f -not -path '*/.sync.*' -print0)
 
 # key(line): a list item's first link target when it names a relative .md
 # note, else "" (headers, prose, URLs: plain union). The first link, as a
-# hook may hold parentheses of its own. POSIX awk only: CI's is mawk.
+# hook may hold parentheses of its own. POSIX awk only (mawk, BWK, gawk).
 KEY_FN='function key(s,  t) {
   if (s !~ /^[[:space:]]*[-*+][[:space:]]/ || !match(s, /\]\([^)]*\)/)) return ""
   t = substr(s, RSTART + 2, RLENGTH - 3)

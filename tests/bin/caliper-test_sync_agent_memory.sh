@@ -489,6 +489,19 @@ echo "- [y](y.md)" >> "$fix/wt/.claude/$MD/MEMORY.md"
 check_eq "k11: main's reword kept, sibling's new pointer appended" \
   "$(printf '# Index\n- [x](x.md) — main reword\n- [y](y.md)')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
 
+# Test k12 (tracked memory): a late reword of a pointer whose note the PR
+# itself edited and committed (so main's copy differs until the pull) still
+# lands: a skipped tracked note ties whatever main holds.
+fix="$(new_tracked_fixture k12)"
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+echo "v2 from the PR" > "$fix/wt/.claude/$MD/x.md"
+git -C "$fix/wt" -c commit.gpgsign=false commit -qam "PR edits x"
+printf '# Index\n- [x](x.md) — late reword\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k12: late reword replaces main's line" \
+  "$(printf '# Index\n- [x](x.md) — late reword')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
 # The index key is defined twice (here and in caliper-pull-main): keep in step.
 key_fn() { sed -n "/^KEY_FN='/,/^}'/p" "$1"; }
 check "key: sync-agent-memory defines KEY_FN" test -n "$(key_fn "$SCRIPT")"
