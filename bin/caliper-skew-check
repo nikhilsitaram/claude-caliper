@@ -6,7 +6,7 @@
 # Claude Code substitutes ${CLAUDE_PLUGIN_ROOT} in a SKILL.md body with the
 # loaded plugin version's root when the skill is invoked. Bare bin names, by
 # contrast, resolve through the PATH the session started with. After a
-# mid-session plugin update and /reload-plugins, skills load from the new
+# mid-session plugin update, skills can load from the new
 # version while PATH keeps the old bin/, so a skill can call a bin that isn't
 # there (exit 127) or an old one that lacks a newer flag or fix.
 #
@@ -40,6 +40,6 @@ caliper-skew-check: plugin updated mid-session: restart Claude Code.
   skills load from: $self_dir
   Bash PATH has:    $path_dir
 Bare caliper commands would run the other version's bins (missing or stale).
-/reload-plugins does not refresh the Bash PATH; only a restart does.
+Restart rather than /reload-plugins, which may not refresh the Bash PATH.
 EOF
 exit 1
