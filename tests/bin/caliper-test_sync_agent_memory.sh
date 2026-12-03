@@ -502,6 +502,20 @@ stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
 check_eq "k12: late reword replaces main's line" \
   "$(printf '# Index\n- [x](x.md) — late reword')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
 
+# Test k13 (tracked memory): a sibling that edited a note but not its pointer
+# wins copy-if-newer for the note, yet its pointer line is HEAD's, so main's
+# uncommitted reword of that pointer stays.
+fix="$(new_tracked_fixture k13)"
+printf '# Index\n- [x](x.md) — main reword\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/"*
+git -C "$fix" worktree add -q "$fix/wt" -b wt
+echo "v2 from the sibling" > "$fix/wt/.claude/$MD/x.md"
+echo "- [y](y.md)" >> "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k13: sibling's note edit synced" "v2 from the sibling" "$(cat "$fix/.claude/$MD/x.md")"
+check_eq "k13: main's reword kept over the sibling's HEAD line" \
+  "$(printf '# Index\n- [x](x.md) — main reword\n- [y](y.md)')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
 # The index key is defined twice (here and in caliper-pull-main): keep in step.
 key_fn() { sed -n "/^KEY_FN='/,/^}'/p" "$1"; }
 check "key: sync-agent-memory defines KEY_FN" test -n "$(key_fn "$SCRIPT")"

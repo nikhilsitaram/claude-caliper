@@ -18,11 +18,13 @@ set -euo pipefail
 #     only when the worktree's side is the newer: main lacks the note, or the
 #     worktree's note wins copy-if-newer below (a tracked, unchanged note that
 #     is skipped never wins), or the two notes tie (equal mtimes, or a
-#     skipped tracked note main also has: an index-only edit), the worktree's
-#     MEMORY.md is newer than main's, and its line isn't one the worktree's
-#     committed index already holds (that line is HEAD's, not an edit).
-#     Otherwise main's line stays: a worktree seeded before another persisted
-#     a newer edit must not undo it. Residual risk of the tie rule (untracked
+#     skipped tracked note main also has: an index-only edit) and the
+#     worktree's MEMORY.md is newer than main's. In every case its line must
+#     not be one the worktree's committed index already holds: that line is
+#     HEAD's, not an edit (a stale main line for a pointer the PR changed is
+#     replaced by caliper-pull-main instead). Otherwise main's line stays:
+#     a worktree seeded before another persisted a newer edit must not undo
+#     it. Residual risk of the tie rule (untracked
 #     memory, where nothing records a line as unedited): main's line for a
 #     note changed without the note (an index-only edit by another sync, a
 #     pull or a hand edit) after this worktree was seeded, and this worktree's
@@ -174,13 +176,12 @@ KEY_FN='function key(s,  t) {
 }'
 
 # Merge each index (policy in the header). The awk reads the targets whose
-# worktree line wins ("W <key>", or "T <key>" for a tie win), the worktree's
-# committed index (empty when untracked), main's index, then the worktree's,
-# and prints the merged index only when something changed, so an empty
-# result leaves main's file byte-identical (no rewrite, no mtime churn).
-# FILENAME, not NR==FNR, so an empty input still counts as its own file. A
-# line repeated in the worktree is added at most once; blank lines are never
-# added.
+# worktree side is newer, the worktree's committed index (empty when
+# untracked), main's index, then the worktree's, and prints the merged index
+# only when something changed, so an empty result leaves main's file
+# byte-identical (no rewrite, no mtime churn). FILENAME, not NR==FNR, so an
+# empty input still counts as its own file. A line repeated in the worktree
+# is added at most once; blank lines are never added.
 while IFS= read -r rel; do
   [[ -n "$rel" ]] || continue
   src_file="$SRC/$rel" dest_file="$DEST/$rel"
@@ -189,19 +190,18 @@ while IFS= read -r rel; do
   winners=""
   while IFS= read -r k; do
     note="$k"; [[ "$dir" == "." ]] || note="$dir/$k"
-    if [[ ! -e "$DEST/$note" ]] || grep -qxF -- "$note" <<<"$won"; then
-      winners+="W $k"$'\n'
-    elif grep -qxF -- "$note" <<<"$tied" && [[ "$src_file" -nt "$dest_file" ]]; then
-      winners+="T $k"$'\n'
+    if [[ ! -e "$DEST/$note" ]] || grep -qxF -- "$note" <<<"$won" \
+      || { grep -qxF -- "$note" <<<"$tied" && [[ "$src_file" -nt "$dest_file" ]]; }; then
+      winners+="$k"$'\n'
     fi
   done < <(awk "$KEY_FN"' { k = key($0); if (k != "") print k }' "$src_file")
   # The tmp is named .sync.* so crash litter is skipped by both seed and sync.
   SYNC_TMP="$(dirname "$dest_file")/.sync.tmp.$$"
-  # A tie win needs a line the worktree edited: one still in its committed
-  # index is HEAD's (seed leaves tracked files at HEAD), so a sibling's
-  # unrelated append must not put it over main's uncommitted reword.
+  # A line the worktree's committed index holds is HEAD's (seed leaves
+  # tracked files at HEAD), not an edit, so it never replaces main's line:
+  # a sibling's note edit or unrelated append must not undo main's reword.
   awk "$KEY_FN"'
-    FILENAME == ARGV[1] { win[substr($0, 3)] = substr($0, 1, 1); next }
+    FILENAME == ARGV[1] { win[$0] = 1; next }
     FILENAME == ARGV[2] { committed[$0] = 1; next }
     FILENAME == ARGV[3] {
       m[++n] = $0; seen[$0] = 1; k = key($0)
@@ -214,7 +214,7 @@ while IFS= read -r rel; do
       for (i = 1; i <= nw; i++) {
         l = w[i]; k = key(l)
         if (k == "" || wcnt[k] > 1 || !(k in first)) { if (!seen[l]++) add[++a] = l; continue }
-        if (!(k in win) || (win[k] == "T" && (l in committed))) continue
+        if (!(k in win) || (l in committed)) continue
         if (cnt[k] == 1 && ((k, l) in has)) continue
         repl[k] = l; changed = 1
       }
