@@ -326,6 +326,115 @@ printf '# Index\n- [n](n.md)\n' > "$fix/wt/.claude/agent-memory/agent-x/MEMORY.m
 "$SCRIPT" "$fix/wt"
 check "t2h: new line reaches an empty main index" grep -qxF -- "- [n](n.md)" "$fix/.claude/agent-memory/agent-x/MEMORY.md"
 
+# --- Index lines keyed on their link target (issue #359) ---------------------
+# One line per note: an edited pointer replaces main's line in place when the
+# worktree's note wins copy-if-newer (or main lacks the note; on a tie, when
+# the worktree's index is the newer one), and never otherwise.
+# stamp <[[CC]YY]MMDDhhmm> <file>...: explicit mtimes, as -nt can be second-granular.
+stamp() { local t="$1"; shift; touch -t "$t" "$@"; }
+key_count() { grep -cF "]($1)" "$2" || true; }
+MD="agent-memory/agent-x"
+
+# Test k1: an index line edited (with its note) between two syncs leaves exactly
+# one line for that target in main, the edited one, where the old one was.
+fix="$(new_fixture k1)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+printf '# Index\n- [m](m.md) — main\n' > "$fix/.claude/$MD/MEMORY.md"
+echo "n v1" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [m](m.md) — main\n- [n](n.md) — old hook\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+echo "- [z](z.md) — after n" >> "$fix/.claude/$MD/MEMORY.md"
+echo "n v2" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [m](m.md) — main\n- [n](n.md) — new hook (#359: fixed)\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+merged="$fix/.claude/$MD/MEMORY.md"
+check_eq "k1: one line for the edited target" "1" "$(key_count n.md "$merged")"
+check_eq "k1: edited line replaces the old one in place" \
+  "$(printf '# Index\n- [m](m.md) — main\n- [n](n.md) — new hook (#359: fixed)\n- [z](z.md) — after n')" "$(cat "$merged")"
+
+# Test k2: an index-only edit (the note untouched since the last sync, so the
+# note copies tie) still lands when the worktree's index is the newer one.
+fix="$(new_fixture k2)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — old hook\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+printf '# Index\n- [n](n.md) — reworded hook\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k2: index-only edit replaces main's line" \
+  "$(printf '# Index\n- [n](n.md) — reworded hook')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k3: a stale worktree line (its note older than main's, which another
+# worktree persisted after this one was seeded) leaves main's newer line alone.
+fix="$(new_fixture k3)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n newer" > "$fix/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — newer hook\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/.claude/$MD/"*
+echo "n stale" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — stale hook\n- [w](w.md) — new\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/wt/.claude/$MD/n.md"
+stamp 202601030000 "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k3: main's newer line kept, worktree's new target appended" \
+  "$(printf '# Index\n- [n](n.md) — newer hook\n- [w](w.md) — new')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k4: on a note tie, an older worktree index doesn't overwrite main's line.
+fix="$(new_fixture k4)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n" > "$fix/.claude/$MD/n.md"
+echo "n" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — main hook\n' > "$fix/.claude/$MD/MEMORY.md"
+printf '# Index\n- [n](n.md) — older wt hook\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/n.md" "$fix/wt/.claude/$MD/n.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601030000 "$fix/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k4: main's line kept on a tie with an older worktree index" \
+  "$(printf '# Index\n- [n](n.md) — main hook')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k5: main indexes a note it lacks: the worktree's line (with the note) wins.
+fix="$(new_fixture k5)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+printf '# Index\n- [n](n.md) — dangling\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601030000 "$fix/.claude/$MD/MEMORY.md"
+echo "n" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — real\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+check_eq "k5: worktree's line wins when main lacks the note" \
+  "$(printf '# Index\n- [n](n.md) — real')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k6: lines without a pointer target stay plain union, and so does a
+# prose line that only mentions a note: only list items are keyed.
+fix="$(new_fixture k6)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+printf '# Index\nSee [n](n.md) first.\n- [n](n.md) — hook\n' > "$fix/.claude/$MD/MEMORY.md"
+printf '# Index\nAlso read [n](n.md).\n- plain note line\n- [web](https://example.com/a.md) — link\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+"$SCRIPT" "$fix/wt"
+check_eq "k6: unkeyed lines union-merged" \
+  "$(printf '# Index\nSee [n](n.md) first.\n- [n](n.md) — hook\nAlso read [n](n.md).\n- plain note line\n- [web](https://example.com/a.md) — link')" \
+  "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
+# Test k7: main already holding a stale and a current line for one target (left
+# by the old line union) collapses to the worktree's when its note wins.
+fix="$(new_fixture k7)"
+mkdir -p "$fix/.claude/$MD" "$fix/wt/.claude/$MD"
+echo "n v1" > "$fix/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — stale\n- [m](m.md) — m\n- [n](n.md) — current\n' > "$fix/.claude/$MD/MEMORY.md"
+stamp 202601010000 "$fix/.claude/$MD/"*
+echo "n v2" > "$fix/wt/.claude/$MD/n.md"
+printf '# Index\n- [n](n.md) — current\n- [m](m.md) — m\n' > "$fix/wt/.claude/$MD/MEMORY.md"
+stamp 202601020000 "$fix/wt/.claude/$MD/"*
+"$SCRIPT" "$fix/wt"
+check_eq "k7: duplicate target lines collapse to the worktree's, at the first" \
+  "$(printf '# Index\n- [n](n.md) — current\n- [m](m.md) — m')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
+
 echo "---"
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]
