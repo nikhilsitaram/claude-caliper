@@ -124,7 +124,8 @@ if [[ -n "$tracked" ]]; then
 fi
 
 # Notes whose worktree copy is the newer side (copied below, or absent from
-# main), and notes whose two copies' mtimes tie: the index merge after the
+# main), and notes that tie (equal mtimes, or a skipped tracked copy
+# identical to main's): the index merge after the
 # loop keys its choice on them. Recorded before copying, since cp -p evens
 # the mtimes out. Newline lists: bash 3.2 has no associative arrays.
 won="" tied="" indexes=""
