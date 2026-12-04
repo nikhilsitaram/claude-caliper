@@ -99,38 +99,54 @@ check_eq "t2: note present, now tracked" "the note" "$(git -C "$fix/main" show H
 check_eq "t2: main is clean" "" "$(git -C "$fix/main" status --porcelain)"
 check "t2: reports the removal" grep -q "REMOVED untracked .*n.md" <<<"$out"
 
-# Test 3: an untracked note that differs from upstream's is left alone; the
-# pull aborts non-zero and the local index change survives.
-fix="$(new_fixture t3)"
+# aside_dir <git dir>: the set-aside directory a run left (empty if none).
+aside_dir() { find "$1" -maxdepth 1 -name 'caliper-pull-main.*' ! -name '*.pre.*' | head -1; }
+
+# Test 3 (issue #364): an untracked note that differs from upstream's is set
+# aside and kept, named, since in the main checkout it may be the only copy;
+# the pull lands and the local index change survives.
+fix="$(new_fixture t3 union)"
 upstream_commit "$fix" "- [n](n.md)" n.md "upstream note"
 echo "- [mine](mine.md)" >> "$fix/main/$MEM/MEMORY.md"
 echo "local note" > "$fix/main/$MEM/n.md"
-before="$(git -C "$fix/main" rev-parse HEAD)"
 out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
-check "t3: exits non-zero" test "$rc" -ne 0
-check_eq "t3: local note intact" "local note" "$(cat "$fix/main/$MEM/n.md")"
-check_eq "t3: HEAD unchanged" "$before" "$(git -C "$fix/main" rev-parse HEAD)"
+check_eq "t3: exits 0" "0" "$rc"
+check_eq "t3: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
+check_eq "t3: upstream's note in place" "upstream note" "$(cat "$fix/main/$MEM/n.md")"
+check "t3: reports the differing copy set aside" grep -q "REMOVED untracked .*n.md (differs" <<<"$out"
+check "t3: reports it kept" grep -q "KEPT set-aside notes in" <<<"$out"
+aside="$(aside_dir "$fix/main/.git")"
+check_eq "t3: local copy kept in the set-aside dir" "local note" "$(cat "$aside/$MEM/n.md" 2>/dev/null || true)"
+check "t3: names where it is" grep -qF "$aside" <<<"$out"
 check "t3: local index change survives" grep -qxF -- "- [mine](mine.md)" "$fix/main/$MEM/MEMORY.md"
 check_eq "t3: no stash left behind" "" "$(git -C "$fix/main" stash list)"
 
-# Test 4: an identical note removed before a pull that then fails (another,
-# differing note collides) is put back, so main keeps it for seeding.
+# Test 4: identical and differing notes set aside before a pull that then
+# fails (an untracked file outside agent memory collides) are put back, with
+# their mtimes, so main keeps them for seeding.
 fix="$(new_fixture t4)"
 git -C "$fix/other" pull -q --rebase
 printf 'same\n' > "$fix/other/$MEM/same.md"
 printf 'theirs\n' > "$fix/other/$MEM/diff.md"
+printf 'theirs\n' > "$fix/other/blocker.txt"
 git -C "$fix/other" add -A
-git -C "$fix/other" commit -qm "two notes"
+git -C "$fix/other" commit -qm "two notes and a blocker"
 git -C "$fix/other" push -q origin main 2>/dev/null
 printf 'same\n' > "$fix/main/$MEM/same.md"
 printf 'mine\n' > "$fix/main/$MEM/diff.md"
-touch -t 202001010000 "$fix/main/$MEM/same.md"
+printf 'mine\n' > "$fix/main/blocker.txt"
+touch -t 202001010000 "$fix/main/$MEM/same.md" "$fix/main/$MEM/diff.md"
+before="$(git -C "$fix/main" rev-parse HEAD)"
 out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
+ref_mtime="$(touch -t 202001010000 "$TMPDIR_BASE/ref" && mtime "$TMPDIR_BASE/ref")"
 check "t4: exits non-zero" test "$rc" -ne 0
+check_eq "t4: HEAD unchanged" "$before" "$(git -C "$fix/main" rev-parse HEAD)"
+check "t4: precondition: no rebase left in progress" test ! -d "$(git -C "$fix/main" rev-parse --path-format=absolute --git-path rebase-merge)"
 check_eq "t4: identical note restored" "same" "$(cat "$fix/main/$MEM/same.md" 2>/dev/null || true)"
-check_eq "t4: restored note keeps its mtime" "$(touch -t 202001010000 "$TMPDIR_BASE/ref" && mtime "$TMPDIR_BASE/ref")" "$(mtime "$fix/main/$MEM/same.md")"
+check_eq "t4: restored note keeps its mtime" "$ref_mtime" "$(mtime "$fix/main/$MEM/same.md")"
+check_eq "t4: differing note restored" "mine" "$(cat "$fix/main/$MEM/diff.md" 2>/dev/null || true)"
+check_eq "t4: restored differing note keeps its mtime" "$ref_mtime" "$(mtime "$fix/main/$MEM/diff.md")"
 check_eq "t4: nothing left set aside" "" "$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*')"
-check_eq "t4: differing note intact" "mine" "$(cat "$fix/main/$MEM/diff.md")"
 
 # Test 5: different lines appended on both sides, no merge=union: the
 # autostash pop conflicts. git exits 0 here, so the helper must not.
@@ -278,6 +294,18 @@ aside="$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*' | head -1
 check "t9b: set-aside note kept" test -f "$aside/$MEM/n.md"
 check "t9b: names where it is" grep -qF "$aside" <<<"$out"
 
+# Test 9c: the same for a differing copy (issue #364): kept, named.
+fix="$(new_fixture t9c)"
+upstream_commit "$fix" "- [up](up.md)" n.md "upstream note"
+echo "- [mine](mine.md)" >> "$fix/main/$MEM/MEMORY.md"
+git -C "$fix/main" commit -qam "local commit on main"
+echo "local note" > "$fix/main/$MEM/n.md"
+out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
+check "t9c: exits non-zero (rebase stopped)" test "$rc" -ne 0
+aside="$(aside_dir "$fix/main/.git")"
+check_eq "t9c: differing copy kept" "local note" "$(cat "$aside/$MEM/n.md" 2>/dev/null || true)"
+check "t9c: names where it is" grep -qF "$aside" <<<"$out"
+
 # Test 10: the whole tracked-memory chain with the real producers. A pane's
 # subagent writes a note and indexes it; the SubagentStop sync back-merges both
 # into main (dirty index + untracked note); the pane commits them with its PR,
@@ -323,7 +351,7 @@ pane() {  # pane <name> <note>: seed, write + index a note, back-merge
   "$SYNC" "$fix/main/$1"
 }
 # Called in an && / || list, where set -e is off: every step returns on failure.
-ship_and_merge() {  # ship_and_merge <name>: commit notes (pr-create), push, squash-merge, clean up, pull
+merge_and_clear() {  # merge_and_clear <name>: commit notes (pr-create), push, squash-merge, clean up
   git -C "$fix/main/$1" add .claude/agent-memory || return 1
   git -C "$fix/main/$1" commit -qm "$1" || return 1
   git -C "$fix/main/$1" push -q origin "$1" 2>/dev/null || return 1
@@ -333,8 +361,10 @@ ship_and_merge() {  # ship_and_merge <name>: commit notes (pr-create), push, squ
   git -C "$fix/other" commit -qm "$1 (#PR)" || return 1
   git -C "$fix/other" push -q origin main 2>/dev/null || return 1
   run_in "$fix/main" "$CLEAR" "$fix/main/$1" || return 1
-  git -C "$fix/main" worktree remove "$fix/main/$1" || return 1
-  run_in "$fix/main" "$SCRIPT" >/dev/null 2>&1
+  git -C "$fix/main" worktree remove "$fix/main/$1"
+}
+ship_and_merge() {  # ship_and_merge <name>: merge_and_clear, then pull
+  merge_and_clear "$1" && run_in "$fix/main" "$SCRIPT" >/dev/null 2>&1
 }
 pane pa alpha
 pane pb beta
@@ -365,6 +395,32 @@ check_eq "t11b: clear, remove and pull succeed" "0" "$rc"
 check_eq "t11b: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
 check_eq "t11b: main is clean" "" "$(git -C "$fix/main" status --porcelain -- .claude/agent-memory)"
 check_eq "t11b: the edited pointer indexed once" "- [n](n.md) — fixed in-PR hook" "$(grep -F '](n.md)' "$fix/main/$MEM/MEMORY.md")"
+
+# Test 11c (issue #364): the issue's chain. A pane's note is back-merged into
+# main (untracked there); the pane then edits the note and commits it with its
+# PR; clear's sync skips the committed note (#354), so main keeps the older
+# copy; after the merge, the bare pull sets that copy aside, kept and named,
+# and lands with main clean at origin's tip.
+fix="$(new_fixture t11c union)"
+git -C "$fix/main" worktree add -q "$fix/main/wt" -b wt
+"$SEED" "$fix/main/wt"
+echo "first draft" > "$fix/main/wt/$MEM/n.md"
+echo "- [n](n.md)" >> "$fix/main/wt/$MEM/MEMORY.md"
+"$SYNC" "$fix/main/wt"
+check_eq "t11c: precondition: main holds the draft untracked" "?? $MEM/n.md" "$(git -C "$fix/main" status --porcelain -- "$MEM/n.md")"
+echo "edited in-PR" > "$fix/main/wt/$MEM/n.md"
+merge_and_clear wt && rc=0 || rc=$?
+check_eq "t11c: clear and remove succeed" "0" "$rc"
+check_eq "t11c: precondition: main still holds the older draft" "first draft" "$(cat "$fix/main/$MEM/n.md")"
+out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
+check_eq "t11c: pull exits 0" "0" "$rc"
+check_eq "t11c: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
+check_eq "t11c: main is clean" "" "$(git -C "$fix/main" status --porcelain)"
+check_eq "t11c: the PR's edit in place" "edited in-PR" "$(cat "$fix/main/$MEM/n.md")"
+check "t11c: reports the differing copy set aside" grep -q "REMOVED untracked .*n.md (differs" <<<"$out"
+check "t11c: reports it kept" grep -q "KEPT set-aside notes in" <<<"$out"
+aside="$(aside_dir "$fix/main/.git")"
+check_eq "t11c: the older draft kept in the set-aside dir" "first draft" "$(cat "$aside/$MEM/n.md" 2>/dev/null || true)"
 
 # Ref form (issue #355): orchestrate fast-forwards its integration worktree
 # with `caliper-pull-main origin integrate/<feature>`. The branch has no
@@ -530,8 +586,11 @@ fix="$(ref_fixture t17b)"
 ref_commit "$fix" "- [s](s.md)" s.md "edited by a task"
 echo "seeded" > "$fix/main/$MEM/s.md"
 out="$(run_in "$fix/main" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
-check "t17b: a plain checkout's differing copy blocks the pull" test "$rc" -ne 0
-check_eq "t17b: the copy is untouched" "seeded" "$(cat "$fix/main/$MEM/s.md")"
+check_eq "t17b: a plain checkout's differing copy doesn't block the pull" "0" "$rc"
+check_eq "t17b: at origin's $REF tip" "$(git -C "$fix/origin.git" rev-parse "$REF")" "$(git -C "$fix/main" rev-parse HEAD)"
+aside="$(aside_dir "$fix/main/.git")"
+check_eq "t17b: the copy is kept, set aside" "seeded" "$(cat "$aside/$MEM/s.md" 2>/dev/null || true)"
+check "t17b: reports it kept" grep -q "KEPT set-aside notes in" <<<"$out"
 
 echo ""
 echo "Passed: $pass, Failed: $fail"
