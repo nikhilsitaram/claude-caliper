@@ -18,14 +18,17 @@ set -euo pipefail
 # Both forms:
 #
 #   - Before pulling, an untracked, non-ignored file under .claude/agent-memory
-#     is removed when the upstream adds a byte-identical copy (a note the
-#     back-merge dropped here that the merged PR also committed); otherwise git
-#     aborts with "untracked working tree files would be overwritten". A file
-#     that differs is left alone: it may be the only copy, so the pull aborts
-#     and the caller reports. The ref form in a linked worktree syncs memory
-#     to the main checkout first, so there a differing copy is set aside too
-#     (and kept, named, when main's copy still differs from it).
-#     If the pull fails, removed files are put back,
+#     that the upstream also adds is set aside; otherwise git aborts with
+#     "untracked working tree files would be overwritten". A byte-identical
+#     copy (a note the back-merge dropped here that the merged PR also
+#     committed) is dropped once the pull lands. A copy that differs (an older
+#     draft of a note the PR then edited, issue #364) may be the only one, so
+#     it is kept, named, in the set-aside directory for the user to diff. In a
+#     linked worktree it is synced to the main checkout first, and kept only
+#     when main's copy still differs from it; the main checkout is the sync
+#     target itself, so there it is always kept. The directory is under the
+#     common git dir, so removing a linked worktree doesn't delete it.
+#     If the pull fails, set-aside files are put back,
 #     unless its rebase stopped partway: then they stay set aside, named.
 #   - After pulling, unmerged paths mean the autostash pop conflicted (e.g.
 #     MEMORY.md without a merge=union attribute). git exits 0 there and keeps
@@ -101,44 +104,43 @@ elif git fetch -q; then
   UPSTREAM="$(git rev-parse -q --verify '@{u}^{commit}' 2>/dev/null)" || UPSTREAM=""
 fi
 
-# In a linked worktree (orchestrate's integration worktree, via the ref
-# form), untracked memory is a seeded copy of the main checkout's, and a
+# In a linked worktree (such as orchestrate's integration worktree),
+# untracked memory is a seeded copy of the main checkout's, and a
 # phase PR may commit a newer version of a note seeded before the phase
 # began. Such a differing copy is synced back to main first (only when one
-# exists, so other repos never wait on the sync lock), then set aside too
-# rather than blocking the pull. A failed sync moves nothing.
+# exists, so other repos never wait on the sync lock). A failed sync moves
+# nothing.
+{ read -r git_dir; read -r common_dir; } < <(git rev-parse --path-format=absolute --git-dir --git-common-dir)
 linked=0
-if [[ -n "$REF" ]]; then
-  { read -r git_dir; read -r common_dir; } < <(git rev-parse --path-format=absolute --git-dir --git-common-dir)
-  [[ "$git_dir" == "$common_dir" ]] || linked=1
-fi
+[[ "$git_dir" == "$common_dir" ]] || linked=1
 
 removed=()
 same=()
 differ=()
-ASIDE="$(git rev-parse --absolute-git-dir)/caliper-pull-main.$$"
+ASIDE=""
 if [[ -n "$UPSTREAM" ]]; then
   while IFS= read -r -d '' rel; do
     up="$(git rev-parse -q --verify "$UPSTREAM:$rel" 2>/dev/null)" || continue
     if [[ "$(git hash-object -- "$rel")" == "$up" ]]; then
       same+=("$rel")
-    elif [[ $linked -eq 1 ]]; then
+    else
       differ+=("$rel")
     fi
   done < <(git ls-files -z -o --exclude-standard -- .claude/agent-memory)
 fi
-# Sync is copy-if-newer, so it can leave main with different content (main's
-# copy was as new or newer). Then the set-aside copy is the only one: keep it.
 keep_aside=0
-if [[ ${#differ[@]} -gt 0 ]]; then
+if [[ ${#differ[@]} -gt 0 && $linked -eq 1 ]]; then
   "$(dirname "$0")/sync-agent-memory" "$PWD" || {
     echo "ERROR: sync-agent-memory failed; nothing changed (untracked notes that differ from the incoming copies are still here)" >&2
     exit 1
   }
   main_root="$("$(dirname "$0")/caliper-main-root")"
-  for rel in "${differ[@]}"; do
-    cmp -s -- "$rel" "$main_root/$rel" || keep_aside=1
-  done
+fi
+# A kept directory outlives the run, so it gets a unique name (a PID is
+# reused), made only when something is set aside: a later run never removes
+# or writes into an earlier run's directory.
+if [[ $((${#same[@]} + ${#differ[@]})) -gt 0 ]]; then
+  ASIDE="$(mktemp -d "$common_dir/caliper-pull-main.XXXXXX")"
 fi
 set_aside() {  # set_aside <rel> <reason>
   mkdir -p "$ASIDE/$(dirname "$1")"
@@ -152,9 +154,16 @@ if [[ ${#same[@]} -gt 0 ]]; then
 fi
 if [[ ${#differ[@]} -gt 0 ]]; then
   for rel in "${differ[@]}"; do
-    if cmp -s -- "$rel" "$main_root/$rel"; then
+    if [[ $linked -eq 0 ]]; then
+      keep_aside=1
+      set_aside "$rel" "differs from the incoming copy; kept in $ASIDE"
+    # Sync is copy-if-newer, so it can leave main with different content
+    # (main's copy was as new or newer). Then the set-aside copy is the only
+    # one: keep it. One comparison decides both the message and the keep.
+    elif cmp -s -- "$rel" "$main_root/$rel"; then
       set_aside "$rel" "differs from the incoming copy; synced to the main checkout first"
     else
+      keep_aside=1
       set_aside "$rel" "differs from the incoming copy and from the main checkout's; kept in $ASIDE"
     fi
   done
@@ -183,8 +192,8 @@ else
 fi
 if [[ $rc -eq 0 ]]; then
   if [[ $keep_aside -eq 1 ]]; then
-    echo "KEPT set-aside notes in $ASIDE: a copy there differs from the main checkout's, so it may be the only one"
-  else
+    echo "KEPT set-aside notes in $ASIDE: a copy there differs from the incoming one and may be the only one; diff it against the pulled note, then delete the directory"
+  elif [[ -n "$ASIDE" ]]; then
     rm -rf -- "$ASIDE"
   fi
 fi
@@ -210,7 +219,7 @@ if [[ $rc -ne 0 ]]; then
       }
     done
   fi
-  [[ $kept -eq 1 ]] || rm -rf -- "$ASIDE"
+  [[ $kept -eq 1 || -z "$ASIDE" ]] || rm -rf -- "$ASIDE"
   exit "$rc"
 fi
 
