@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# caliper-memory-index <mode> <args...>
+#
+# The one place agent memory's MEMORY.md index is merged by key (issue #363).
+# An index is one pointer line per note, `- [Title](note.md) — hook`, keyed
+# on a list item's first link target when it names a relative .md note
+# (issue #359). Lines without a key (headers, prose, URLs, blank lines) are
+# never keyed: every mode leaves them to a plain union, or in place.
+#
+#   keys <index>
+#       Print each line's key, one per line, skipping lines without one.
+#   merge <winners> <committed> <dest> <src>
+#       Merge index <src> into index <dest>: a key <dest> lacks is appended;
+#       where both index a key differently, <src>'s line replaces <dest>'s in
+#       place (further <dest> lines for it go) only when the key is listed in
+#       <winners> (one key per line: the caller decides which side is newer)
+#       and the line isn't in <committed> (lines the source's committed index
+#       holds: HEAD's, not an edit). A key <src> indexes more than once stays
+#       a plain union. Lines without a key are a plain union; a line repeated
+#       in <src> is added at most once, blank lines never. Prints the merged
+#       index only when it differs, else nothing, so the caller can leave
+#       <dest> byte-identical. sync-agent-memory and caliper-commit-memory.
+#   dedupe <head> <before> <pre> <index>
+#       Clean <index> of what a merge=union autostash pop adds, after a pull
+#       moved HEAD from <before> to <head> (each an index file: HEAD's, the
+#       pre-pull HEAD's, the pre-pull working copy or /dev/null). A pointer
+#       for a key whose lines the pull changed and <head> still indexes goes
+#       unless <head> has it; for any other key <pre> indexed, it goes unless
+#       <pre> had it. Then copies of a non-blank line beyond the larger of its
+#       counts in <head> and <pre> (at least one) go. Always prints the
+#       result. caliper-pull-main.
+#   normalize <base-ref>
+#       In the current repo, collapse every tracked index under
+#       .claude/agent-memory to one line per key, and commit the result as
+#       its own commit (only the index files). A merge=union rebase or merge
+#       keeps both sides of touching hunks: a branch that appended after a
+#       pointer its base then reworded ends up with the reworded line and the
+#       stale one. For a key HEAD indexes more than once, the line kept, at
+#       the key's first position, is the one line the base's history never
+#       added (the branch's own); failing that, the base tip's line. A key
+#       the base tip itself indexes more than once, or with no single such
+#       line, is left alone. History, not pre-rebase state, so it can run at
+#       any point after the rebase, and again: a clean index is untouched.
+#       An index with uncommitted changes is skipped with a warning. A repo
+#       that doesn't track its memory is a no-op. Exit 0 unless the base
+#       doesn't resolve or a git step fails. pr-create, pr-review, pr-merge
+#       and coordinate run it after their rebases.
+#
+# POSIX awk only (mawk, BWK, gawk); bash 3.2.
+
+usage() {
+  echo "Usage: caliper-memory-index keys <index>" >&2
+  echo "       caliper-memory-index merge <winners> <committed> <dest> <src>" >&2
+  echo "       caliper-memory-index dedupe <head> <before> <pre> <index>" >&2
+  echo "       caliper-memory-index normalize <base-ref>" >&2
+  exit 1
+}
+
+# key(line): a list item's first link target when it names a relative .md
+# note, else "". The first link, as a hook may hold parentheses of its own.
+KEY_FN='function key(s,  t) {
+  if (s !~ /^[[:space:]]*[-*+][[:space:]]/ || !match(s, /\]\([^)]*\)/)) return ""
+  t = substr(s, RSTART + 2, RLENGTH - 3)
+  sub(/^\.\//, "", t)
+  if (t ~ /:/ || t ~ /^[\/#]/ || t !~ /\.md$/) return ""
+  return t
+}'
+
+# FILENAME, not NR==FNR, throughout: an empty input still counts as its own
+# file.
+
+keys() {
+  awk "$KEY_FN"' { k = key($0); if (k != "") print k }' "$1"
+}
+
+merge() {
+  awk "$KEY_FN"'
+    FILENAME == ARGV[1] { win[$0] = 1; next }
+    FILENAME == ARGV[2] { committed[$0] = 1; next }
+    FILENAME == ARGV[3] {
+      m[++n] = $0; seen[$0] = 1; k = key($0)
+      if (k != "") { cnt[k]++; if (!(k in first)) first[k] = n; has[k, $0] = 1 }
+      next
+    }
+    !/[^[:space:]]/ { next }
+    { w[++nw] = $0; k = key($0); if (k != "") wcnt[k]++ }
+    END {
+      for (i = 1; i <= nw; i++) {
+        l = w[i]; k = key(l)
+        if (k == "" || wcnt[k] > 1 || !(k in first)) { if (!seen[l]++) add[++a] = l; continue }
+        if (!(k in win) || (l in committed)) continue
+        if (cnt[k] == 1 && ((k, l) in has)) continue
+        repl[k] = l; changed = 1
+      }
+      if (!changed && !a) exit
+      for (i = 1; i <= n; i++) {
+        k = key(m[i])
+        if (k == "" || !(k in repl)) print m[i]
+        else if (i == first[k]) print repl[k]
+      }
+      for (j = 1; j <= a; j++) print add[j]
+    }' "$@"
+}
+
+dedupe() {
+  awk "$KEY_FN"'
+    FILENAME == ARGV[1] { head[$0]++; k = key($0); if (k != "") hk[k] = hk[k] "\n" $0; next }
+    FILENAME == ARGV[2] { k = key($0); if (k != "") ok[k] = ok[k] "\n" $0; next }
+    FILENAME == ARGV[3] { prev[$0]++; k = key($0); if (k != "") { pk[k] = 1; pl[k, $0] = 1 }; next }
+    !/[^[:space:]]/ { print; next }
+    { k = key($0) }
+    k != "" && (k in hk) && hk[k] != ok[k] { if (!($0 in head)) next }
+    k != "" && !((k in hk) && hk[k] != ok[k]) && (k in pk) && !((k, $0) in pl) { next }
+    { cap = head[$0]; if (prev[$0] > cap) cap = prev[$0]; if (cap < 1) cap = 1 }
+    seen[$0]++ < cap' "$@"
+}
+
+# collapse <history> <base> <index>: <history> holds every line the base's
+# history added to the index, <base> the base tip's copy. Prints the
+# collapsed index only when a key collapsed, else nothing.
+collapse() {
+  awk "$KEY_FN"'
+    FILENAME == ARGV[1] { old[$0] = 1; next }
+    FILENAME == ARGV[2] { k = key($0); if (k != "") { bc[k]++; bl[k] = $0 }; next }
+    { h[++n] = $0; k = key($0); if (k != "") { c[k]++; if (!(k in first)) first[k] = n } }
+    END {
+      for (i = 1; i <= n; i++) {
+        k = key(h[i])
+        if (k == "" || c[k] < 2 || (k in done)) continue
+        done[k] = 1
+        if (bc[k] > 1) continue
+        nd = 0; nn = 0; inbase = 0
+        for (j = i; j <= n; j++) {
+          l = h[j]
+          if (key(l) != k || ((k, l) in dist)) continue
+          dist[k, l] = 1; nd++; only = l
+          if (!(l in old)) { nn++; mine = l }
+          if ((k in bl) && l == bl[k]) inbase = 1
+        }
+        if (nd == 1) keep[k] = only
+        else if (nn == 1) keep[k] = mine
+        else if (nn == 0 && inbase) keep[k] = bl[k]
+        else continue
+        changed = 1
+      }
+      if (!changed) exit
+      for (i = 1; i <= n; i++) {
+        k = key(h[i])
+        if (k == "" || !(k in keep)) print h[i]
+        else if (i == first[k]) print keep[k]
+      }
+    }' "$@"
+}
+
+normalize() {
+  local base="$1" rel tmp
+  git rev-parse -q --verify "$base^{commit}" >/dev/null || {
+    echo "ERROR: base does not resolve to a commit: $base" >&2
+    exit 1
+  }
+  cd "$(git rev-parse --show-toplevel)"
+  # Note names are file names: never read them as glob pathspecs.
+  export GIT_LITERAL_PATHSPECS=1
+  local changed=()
+  while IFS= read -r -d '' rel; do
+    [[ "$(basename "$rel")" == "MEMORY.md" && -f "$rel" ]] || continue
+    if ! git diff --quiet HEAD -- "$rel"; then
+      echo "WARN: not normalizing $rel: it has uncommitted changes" >&2
+      continue
+    fi
+    # The tmp is named .sync.* so crash litter is skipped by seed and sync.
+    tmp="$(dirname "$rel")/.sync.normalize.$$"
+    # Every line a base commit added (a diff's + lines, less file headers).
+    collapse <(git log -p --no-color --no-ext-diff --format= "$base" -- "$rel" \
+                 | awk '/^\+\+\+ / { next } /^\+/ { print substr($0, 2) }') \
+             <(git show "$base:$rel" 2>/dev/null) "$rel" > "$tmp"
+    if [[ -s "$tmp" ]]; then
+      mv -- "$tmp" "$rel"
+      changed+=("$rel")
+      echo "NORMALIZED $rel: one pointer line per note"
+    else
+      rm -f -- "$tmp"
+    fi
+  done < <(git ls-files -z -- .claude/agent-memory)
+  # Length guard: "${a[@]}" on an empty array trips set -u on bash 3.2.
+  [[ ${#changed[@]} -gt 0 ]] || return 0
+  git commit -q -m "chore(memory): one index pointer per note" -- "${changed[@]}"
+  echo "COMMITTED the normalized index as $(git rev-parse --short HEAD)"
+}
+
+[[ $# -ge 1 ]] || usage
+mode="$1"; shift
+case "$mode" in
+  keys)      [[ $# -eq 1 ]] || usage; keys "$@" ;;
+  merge)     [[ $# -eq 4 ]] || usage; merge "$@" ;;
+  dedupe)    [[ $# -eq 4 ]] || usage; dedupe "$@" ;;
+  normalize) [[ $# -eq 1 && -n "$1" ]] || usage; normalize "$1" ;;
+  *) usage ;;
+esac
