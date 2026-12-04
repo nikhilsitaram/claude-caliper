@@ -250,32 +250,14 @@ fi
 #   - then copies of a non-blank line beyond the larger of its counts in
 #     HEAD's index and the pre-pull copy (at least one) go, so repetitions
 #     HEAD or the local edit already had, such as separators, stay.
-# key() is sync-agent-memory's KEY_FN: keep the two in step.
+# The key and the keyed dedupe are caliper-memory-index's.
 # The tmp is named .sync.* so crash litter is skipped by both seed and sync.
-KEY_FN='function key(s,  t) {
-  if (s !~ /^[[:space:]]*[-*+][[:space:]]/ || !match(s, /\]\([^)]*\)/)) return ""
-  t = substr(s, RSTART + 2, RLENGTH - 3)
-  sub(/^\.\//, "", t)
-  if (t ~ /:/ || t ~ /^[\/#]/ || t !~ /\.md$/) return ""
-  return t
-}'
 if [[ "$(git rev-parse HEAD)" != "$before" ]]; then
   while IFS= read -r -d '' rel; do
     [[ "$(basename "$rel")" == "MEMORY.md" && -f "$rel" ]] || continue
     tmp="$(dirname "$rel")/.sync.dedupe.$$"
     pre="$PRE/$rel"; [[ -f "$pre" ]] || pre=/dev/null
-    # FILENAME, not NR==FNR: HEAD may lack the file, and an empty first input
-    # would make NR==FNR treat the working copy as HEAD's and print nothing.
-    awk "$KEY_FN"'
-         FILENAME == ARGV[1] { head[$0]++; k = key($0); if (k != "") hk[k] = hk[k] "\n" $0; next }
-         FILENAME == ARGV[2] { k = key($0); if (k != "") ok[k] = ok[k] "\n" $0; next }
-         FILENAME == ARGV[3] { prev[$0]++; k = key($0); if (k != "") { pk[k] = 1; pl[k, $0] = 1 }; next }
-         !/[^[:space:]]/ { print; next }
-         { k = key($0) }
-         k != "" && (k in hk) && hk[k] != ok[k] { if (!($0 in head)) next }
-         k != "" && !((k in hk) && hk[k] != ok[k]) && (k in pk) && !((k, $0) in pl) { next }
-         { cap = head[$0]; if (prev[$0] > cap) cap = prev[$0]; if (cap < 1) cap = 1 }
-         seen[$0]++ < cap' <(git show "HEAD:$rel" 2>/dev/null) <(git show "$before:$rel" 2>/dev/null) "$pre" "$rel" > "$tmp"
+    "$(dirname "$0")/caliper-memory-index" dedupe <(git show "HEAD:$rel" 2>/dev/null) <(git show "$before:$rel" 2>/dev/null) "$pre" "$rel" > "$tmp"
     if cmp -s "$tmp" "$rel"; then
       rm -f -- "$tmp"
     else

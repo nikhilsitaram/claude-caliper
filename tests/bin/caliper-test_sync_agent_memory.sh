@@ -516,11 +516,6 @@ check_eq "k13: sibling's note edit synced" "v2 from the sibling" "$(cat "$fix/.c
 check_eq "k13: main's reword kept over the sibling's HEAD line" \
   "$(printf '# Index\n- [x](x.md) — main reword\n- [y](y.md)')" "$(cat "$fix/.claude/$MD/MEMORY.md")"
 
-# The index key is defined twice (here and in caliper-pull-main): keep in step.
-key_fn() { sed -n "/^KEY_FN='/,/^}'/p" "$1"; }
-check "key: sync-agent-memory defines KEY_FN" test -n "$(key_fn "$SCRIPT")"
-check_eq "key: caliper-pull-main's KEY_FN matches sync-agent-memory's" "$(key_fn "$SCRIPT")" "$(key_fn "$REPO_ROOT/bin/caliper-pull-main")"
-
 echo "---"
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

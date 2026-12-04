@@ -408,6 +408,64 @@ bak="$(git -C "$phase" rev-parse --absolute-git-dir)/caliper-commit-memory/$MEM/
 check_eq "t18: phase edit saved" "phase edit" "$(cat "$bak" 2>/dev/null || true)"
 check "t18: names where it is saved" grep -qF "$bak" <<<"$out"
 
+# Test 19: a held index is merged per pointer, as sync merges main's. Task a1
+# rewords a pointer along with its note; a2, seeded before a1 finished,
+# appends its own. a1's reworded line replaces the phase's in place, once,
+# and a2's stale seeded copy of it doesn't undo the reword.
+fix="$(new_fixture t19 tracked union)"
+Y=".claude/agent-memory/agent-y"
+mkdir -p "$fix/$Y"
+printf '# Y\n- [ym](ym.md) — old\n- [yn](yn.md) — old\n' > "$fix/$Y/MEMORY.md"
+echo "ym" > "$fix/$Y/ym.md"
+echo "yn" > "$fix/$Y/yn.md"
+touch -t 202001010000 "$fix/$Y/ym.md" "$fix/$Y/yn.md" "$fix/$Y/MEMORY.md"
+phase="$fix/.claude/worktrees/phase-a"
+"$SEED" "$phase"
+task "$fix" a1 na1
+task "$fix" a2 na2
+wt1="$phase/.claude/worktrees/a1" wt2="$phase/.claude/worktrees/a2"
+# Two rewords, so the second contested key is exercised too.
+echo "ym, edited" > "$wt1/$Y/ym.md"
+echo "yn, edited" > "$wt1/$Y/yn.md"
+sed -i.bak 's/— old/— new/' "$wt1/$Y/MEMORY.md" && rm -f "$wt1/$Y/MEMORY.md.bak"
+echo "- [ya2](ya2.md)" >> "$wt2/$Y/MEMORY.md"
+echo "ya2" > "$wt2/$Y/ya2.md"
+finish "$fix" a1 && rc=0 || rc=$?
+check_eq "t19: a1 finishes" "0" "$rc"
+check_eq "t19: a1's reworded pointers reach the phase index once, in place" \
+  "$(printf '# Y\n- [ym](ym.md) — new\n- [yn](yn.md) — new')" "$(cat "$phase/$Y/MEMORY.md")"
+finish "$fix" a2 && rc=0 || rc=$?
+check_eq "t19: a2 finishes" "0" "$rc"
+check_eq "t19: a2's stale lines didn't undo the rewords; its pointer appended" \
+  "$(printf '# Y\n- [ym](ym.md) — new\n- [yn](yn.md) — new\n- [ya2](ya2.md)')" "$(cat "$phase/$Y/MEMORY.md")"
+check_eq "t19: held index stays untracked" "" "$(git -C "$phase" ls-files -- "$Y/MEMORY.md")"
+
+# Test 20: a held index the task didn't change is left byte-identical.
+fix="$(new_fixture t20 tracked union)"
+mkdir -p "$fix/$Y"
+printf '# Y\n- [yn](yn.md) — old\n' > "$fix/$Y/MEMORY.md"
+phase="$fix/.claude/worktrees/phase-a"
+"$SEED" "$phase"
+task "$fix" a1 na1
+touch -t 202001010000 "$phase/$Y/MEMORY.md"
+sum0="$(cksum < "$phase/$Y/MEMORY.md")"
+finish "$fix" a1 && rc=0 || rc=$?
+check_eq "t20: a1 finishes" "0" "$rc"
+check_eq "t20: held index byte-identical" "$sum0" "$(cksum < "$phase/$Y/MEMORY.md")"
+check "t20: held index not rewritten" test ! "$phase/$Y/MEMORY.md" -nt "$fix/app.txt"
+
+# Test 21: a .sync.* temp file a crashed sync or normalize left behind is
+# litter, never committed.
+fix="$(new_fixture t21 tracked union)"
+phase="$fix/.claude/worktrees/phase-a"
+task "$fix" a1 alpha
+wt="$phase/.claude/worktrees/a1"
+echo litter > "$wt/$MEM/.sync.normalize.999"
+"$SCRIPT" "$wt" "chore(a1): agent memory" "$phase" >/dev/null 2>&1 && rc=0 || rc=$?
+check_eq "t21: exits 0" "0" "$rc"
+check "t21: the note is committed" git -C "$wt" cat-file -e "HEAD:$MEM/alpha.md"
+check_eq "t21: the temp file is not" "" "$(git -C "$wt" ls-files -- "$MEM/.sync.normalize.999")"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]
