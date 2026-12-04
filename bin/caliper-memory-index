@@ -53,11 +53,12 @@ set -euo pipefail
 #       (Not base..HEAD: the replayed commit's diff shows the resurrected
 #       stale line as added.) The cost: a branch that restores a wording the
 #       base once held loses to the base tip's line.
-#       An index with uncommitted changes is skipped with a warning. A repo
-#       that doesn't track its memory is a no-op. Exit 0 unless the base
-#       doesn't resolve, a rebase, merge or cherry-pick is in progress, or a
-#       git step fails. pr-create, pr-review, pr-merge
-#       and coordinate run it after their rebases.
+#       A repo that doesn't track its memory is a no-op. Exit 0 when done;
+#       3 when an index with uncommitted changes was skipped (a commit would
+#       sweep them in; any other index is still normalized): commit them,
+#       then run it again; 1 when the base doesn't resolve, a rebase, merge
+#       or cherry-pick is in progress, or a git step fails. pr-create,
+#       pr-review, pr-merge and coordinate run it after their rebases.
 #
 # POSIX awk only (mawk, BWK, gawk); bash 3.2.
 
@@ -198,13 +199,14 @@ normalize() {
   done
   # Note names are file names: never read them as glob pathspecs.
   export GIT_LITERAL_PATHSPECS=1
-  local changed=()
+  local changed=() skipped=0
   NORM_TMP=""
   trap 'if [[ -n "$NORM_TMP" ]]; then rm -f -- "$NORM_TMP"; fi' EXIT
   while IFS= read -r -d '' rel; do
     [[ "$(basename "$rel")" == "MEMORY.md" && -f "$rel" ]] || continue
     if ! git diff --quiet HEAD -- "$rel"; then
-      echo "WARN: not normalizing $rel: it has uncommitted changes" >&2
+      echo "WARN: not normalizing $rel: it has uncommitted changes; commit them, then run normalize again" >&2
+      skipped=1
       continue
     fi
     # The tmp is named .sync.* so crash litter is skipped by seed and sync.
@@ -224,7 +226,10 @@ normalize() {
     NORM_TMP=""
   done < <(git ls-files -z -- .claude/agent-memory)
   # Length guard: "${a[@]}" on an empty array trips set -u on bash 3.2.
-  [[ ${#changed[@]} -gt 0 ]] || return 0
+  if [[ ${#changed[@]} -eq 0 ]]; then
+    [[ $skipped -eq 0 ]] || exit 3
+    return 0
+  fi
   if ! git commit -q -m "chore(memory): one index pointer per note" -- "${changed[@]}"; then
     # Put HEAD's copies back: left rewritten, a rerun would skip them as
     # uncommitted changes and exit 0 with the double still committed.
@@ -235,6 +240,7 @@ normalize() {
     exit 1
   fi
   echo "COMMITTED the normalized index as $(git rev-parse --short HEAD)"
+  [[ $skipped -eq 0 ]] || exit 3
 }
 
 [[ $# -ge 1 ]] || usage

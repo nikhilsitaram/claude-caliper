@@ -152,7 +152,8 @@ normalize "$r" main >/dev/null
 check_eq "n5: base's own double left alone" "$head0" "$(git -C "$r" rev-parse HEAD)"
 
 # N6: an index with uncommitted changes is skipped with a warning (the
-# commit would sweep them in), and the run still exits 0.
+# commit would sweep them in), and the run exits 3 so the caller doesn't
+# push the double; committing the edits and rerunning collapses it.
 r="$(repo n6 '# Index' '- [a](a.md) — v1')"
 git -C "$r" checkout -qb B
 append "$r" "B: index b" '- [b](b.md) — b'
@@ -163,9 +164,12 @@ git -C "$r" rebase -q main
 echo '- [z](z.md)' >> "$r/$MEM/MEMORY.md"
 head0="$(git -C "$r" rev-parse HEAD)"
 out="$(normalize "$r" main 2>&1)" && rc=0 || rc=$?
-check_eq "n6: exits 0" "0" "$rc"
+check_eq "n6: exits 3" "3" "$rc"
 check_eq "n6: nothing committed" "$head0" "$(git -C "$r" rev-parse HEAD)"
 check "n6: warns about the dirty index" grep -q "WARN.*uncommitted" <<<"$out"
+git -C "$r" commit -qam "B: index z"
+normalize "$r" main >/dev/null 2>&1 && rc=0 || rc=$?
+check_eq "n6: after committing the edit, a rerun exits 0 and collapses" "0 1" "$rc $(grep -c '(a.md)' "$r/$MEM/MEMORY.md")"
 
 # N7: a repo that doesn't track its memory is left untouched.
 r="$TMPDIR_BASE/n7"
