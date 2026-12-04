@@ -117,7 +117,7 @@ linked=0
 removed=()
 same=()
 differ=()
-ASIDE="$common_dir/caliper-pull-main.$$"
+ASIDE=""
 if [[ -n "$UPSTREAM" ]]; then
   while IFS= read -r -d '' rel; do
     up="$(git rev-parse -q --verify "$UPSTREAM:$rel" 2>/dev/null)" || continue
@@ -140,6 +140,12 @@ if [[ ${#differ[@]} -gt 0 && $linked -eq 1 ]]; then
   for rel in "${differ[@]}"; do
     cmp -s -- "$rel" "$main_root/$rel" || keep_aside=1
   done
+fi
+# A kept directory outlives the run, so it gets a unique name (a PID is
+# reused), made only when something is set aside: a later run never removes
+# or writes into an earlier run's directory.
+if [[ $((${#same[@]} + ${#differ[@]})) -gt 0 ]]; then
+  ASIDE="$(mktemp -d "$common_dir/caliper-pull-main.XXXXXX")"
 fi
 set_aside() {  # set_aside <rel> <reason>
   mkdir -p "$ASIDE/$(dirname "$1")"
@@ -188,7 +194,7 @@ fi
 if [[ $rc -eq 0 ]]; then
   if [[ $keep_aside -eq 1 ]]; then
     echo "KEPT set-aside notes in $ASIDE: a copy there differs from the incoming one and may be the only one; diff it against the pulled note, then delete the directory"
-  else
+  elif [[ -n "$ASIDE" ]]; then
     rm -rf -- "$ASIDE"
   fi
 fi
@@ -214,7 +220,7 @@ if [[ $rc -ne 0 ]]; then
       }
     done
   fi
-  [[ $kept -eq 1 ]] || rm -rf -- "$ASIDE"
+  [[ $kept -eq 1 || -z "$ASIDE" ]] || rm -rf -- "$ASIDE"
   exit "$rc"
 fi
 

@@ -118,6 +118,11 @@ check "t3: reports it kept" grep -q "KEPT set-aside notes in" <<<"$out"
 aside="$(aside_dir "$fix/main/.git")"
 check_eq "t3: local copy kept in the set-aside dir" "local note" "$(cat "$aside/$MEM/n.md" 2>/dev/null || true)"
 check "t3: names where it is" grep -qF "$aside" <<<"$out"
+upstream_commit "$fix" "- [later](later.md)"
+run_in "$fix/main" "$SCRIPT" >/dev/null 2>&1 && rc=0 || rc=$?
+check_eq "t3: a later pull with nothing to set aside exits 0" "0" "$rc"
+check_eq "t3: ... and leaves the kept copy alone" "local note" "$(cat "$aside/$MEM/n.md" 2>/dev/null || true)"
+check_eq "t3: ... and makes no set-aside dir of its own" "1" "$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*' ! -name '*.pre.*' | wc -l | tr -d ' ')"
 check "t3: local index change survives" grep -qxF -- "- [mine](mine.md)" "$fix/main/$MEM/MEMORY.md"
 check_eq "t3: no stash left behind" "" "$(git -C "$fix/main" stash list)"
 
