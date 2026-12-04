@@ -164,24 +164,14 @@ while IFS= read -r -d '' src_file; do
   fi
 done < <(find "$SRC" -type f -not -path '*/.sync.*' -print0)
 
-# key(line): a list item's first link target when it names a relative .md
-# note, else "" (headers, prose, URLs: plain union). The first link, as a
-# hook may hold parentheses of its own. POSIX awk only (mawk, BWK, gawk).
-KEY_FN='function key(s,  t) {
-  if (s !~ /^[[:space:]]*[-*+][[:space:]]/ || !match(s, /\]\([^)]*\)/)) return ""
-  t = substr(s, RSTART + 2, RLENGTH - 3)
-  sub(/^\.\//, "", t)
-  if (t ~ /:/ || t ~ /^[\/#]/ || t !~ /\.md$/) return ""
-  return t
-}'
+IDX="$(dirname "$0")/caliper-memory-index"
 
-# Merge each index (policy in the header). The awk reads the targets whose
-# worktree side is newer, the worktree's committed index (empty when
-# untracked), main's index, then the worktree's, and prints the merged index
-# only when something changed, so an empty result leaves main's file
-# byte-identical (no rewrite, no mtime churn). FILENAME, not NR==FNR, so an
-# empty input still counts as its own file. A line repeated in the worktree
-# is added at most once; blank lines are never added.
+# Merge each index (policy in the header; the key and the keyed merge are
+# caliper-memory-index's). It reads the targets whose worktree side is
+# newer, the worktree's committed index (empty when untracked), main's
+# index, then the worktree's, and prints the merged index only when
+# something changed, so an empty result leaves main's file byte-identical
+# (no rewrite, no mtime churn).
 while IFS= read -r rel; do
   [[ -n "$rel" ]] || continue
   src_file="$SRC/$rel" dest_file="$DEST/$rel"
@@ -194,38 +184,13 @@ while IFS= read -r rel; do
       || { grep -qxF -- "$note" <<<"$tied" && [[ "$src_file" -nt "$dest_file" ]]; }; then
       winners+="$k"$'\n'
     fi
-  done < <(awk "$KEY_FN"' { k = key($0); if (k != "") print k }' "$src_file")
+  done < <("$IDX" keys "$src_file")
   # The tmp is named .sync.* so crash litter is skipped by both seed and sync.
   SYNC_TMP="$(dirname "$dest_file")/.sync.tmp.$$"
   # A line the worktree's committed index holds is HEAD's (seed leaves
   # tracked files at HEAD), not an edit, so it never replaces main's line:
   # a sibling's note edit or unrelated append must not undo main's reword.
-  awk "$KEY_FN"'
-    FILENAME == ARGV[1] { win[$0] = 1; next }
-    FILENAME == ARGV[2] { committed[$0] = 1; next }
-    FILENAME == ARGV[3] {
-      m[++n] = $0; seen[$0] = 1; k = key($0)
-      if (k != "") { cnt[k]++; if (!(k in first)) first[k] = n; has[k, $0] = 1 }
-      next
-    }
-    !/[^[:space:]]/ { next }
-    { w[++nw] = $0; k = key($0); if (k != "") wcnt[k]++ }
-    END {
-      for (i = 1; i <= nw; i++) {
-        l = w[i]; k = key(l)
-        if (k == "" || wcnt[k] > 1 || !(k in first)) { if (!seen[l]++) add[++a] = l; continue }
-        if (!(k in win) || (l in committed)) continue
-        if (cnt[k] == 1 && ((k, l) in has)) continue
-        repl[k] = l; changed = 1
-      }
-      if (!changed && !a) exit
-      for (i = 1; i <= n; i++) {
-        k = key(m[i])
-        if (k == "" || !(k in repl)) print m[i]
-        else if (i == first[k]) print repl[k]
-      }
-      for (j = 1; j <= a; j++) print add[j]
-    }' <(printf '%s' "$winners") <(git -C "$WORKTREE" show "HEAD:.claude/agent-memory/$rel" 2>/dev/null) \
+  "$IDX" merge <(printf '%s' "$winners") <(git -C "$WORKTREE" show "HEAD:.claude/agent-memory/$rel" 2>/dev/null) \
       "$dest_file" "$src_file" > "$SYNC_TMP"
   if [[ -s "$SYNC_TMP" ]]; then
     mv "$SYNC_TMP" "$dest_file"
