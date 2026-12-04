@@ -88,7 +88,7 @@ git rebase origin/<BASE>
 
 Use bare `git fetch origin` (no branch arg) so `refs/remotes/origin/<BASE>` actually advances. `git fetch origin <BASE>` only updates `FETCH_HEAD`, leaving the remote-tracking ref stale — `git rebase origin/<BASE>` then rebases onto an outdated tip.
 
-If conflicts occur, resolve them and re-run tests before continuing. If the rebase leaves nothing ahead (`git log --oneline origin/<BASE>..HEAD` is empty, e.g. the work already landed on the base), stop and report it: there's nothing to push.
+If conflicts occur, resolve them and re-run tests before continuing. Then run `caliper-memory-index normalize origin/<BASE>`, even when the rebase was a no-op (orchestrate's Catch Up rebases first). A `merge=union` rebase keeps both sides of touching agent-memory index hunks, so a pointer the base reworded can come back doubled; normalize commits the index collapsed to one line per note, and does nothing in a repo that doesn't track its memory. Exit 127 means the plugin updated mid-session: stop and tell the user to restart Claude Code. If the rebase leaves nothing ahead (`git log --oneline origin/<BASE>..HEAD` is empty, e.g. the work already landed on the base), stop and report it: there's nothing to push.
 
 ### Step 7: Push
 

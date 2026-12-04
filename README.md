@@ -544,6 +544,8 @@ If sessions run in parallel, or orchestrate runs tasks in parallel, add this lin
 .claude/agent-memory/**/MEMORY.md merge=union
 ```
 
+A union merge keeps both sides of touching hunks. So when a branch appended a pointer right after one its base then reworded, rebasing it keeps the reworded line and the stale one. After their rebases, pr-create, pr-review and pr-merge commit the index collapsed back to one line per note. They keep the branch's own line, or the base's when the branch didn't touch that pointer.
+
 **The design skill isn't firing — Claude just starts coding.**
 Restart Claude Code after installing, then start a **new session**. Existing sessions don't pick up plugin changes. If it still doesn't fire, verify the plugin is loaded: run `/plugin` and check that caliper appears in the list.
 
