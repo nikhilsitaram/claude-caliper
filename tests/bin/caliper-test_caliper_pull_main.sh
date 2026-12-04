@@ -146,7 +146,7 @@ check_eq "t4: identical note restored" "same" "$(cat "$fix/main/$MEM/same.md" 2>
 check_eq "t4: restored note keeps its mtime" "$ref_mtime" "$(mtime "$fix/main/$MEM/same.md")"
 check_eq "t4: differing note restored" "mine" "$(cat "$fix/main/$MEM/diff.md" 2>/dev/null || true)"
 check_eq "t4: restored differing note keeps its mtime" "$ref_mtime" "$(mtime "$fix/main/$MEM/diff.md")"
-check_eq "t4: nothing left set aside" "" "$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*')"
+check_eq "t4: nothing left set aside" "" "$(aside_dir "$fix/main/.git")"
 
 # Test 5: different lines appended on both sides, no merge=union: the
 # autostash pop conflicts. git exits 0 here, so the helper must not.
@@ -290,7 +290,7 @@ git -C "$fix/main" commit -qam "local commit on main"
 echo "the note" > "$fix/main/$MEM/n.md"
 out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
 check "t9b: exits non-zero (rebase stopped)" test "$rc" -ne 0
-aside="$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*' | head -1)"
+aside="$(aside_dir "$fix/main/.git")"
 check "t9b: set-aside note kept" test -f "$aside/$MEM/n.md"
 check "t9b: names where it is" grep -qF "$aside" <<<"$out"
 
@@ -482,7 +482,7 @@ check_eq "t13: HEAD unchanged" "$before" "$(git -C "$fix/main" rev-parse HEAD)"
 check "t13: dirty index edit intact" grep -qxF -- "- [mine](mine.md)" "$fix/main/$MEM/MEMORY.md"
 check_eq "t13: set-aside note put back" "the note" "$(cat "$fix/main/$MEM/n.md" 2>/dev/null || true)"
 check_eq "t13: no stash left behind" "" "$(git -C "$fix/main" stash list)"
-check_eq "t13: nothing left set aside" "" "$(find "$fix/main/.git" -maxdepth 1 -name 'caliper-pull-main.*')"
+check_eq "t13: nothing left set aside" "" "$(aside_dir "$fix/main/.git")"
 check "t13: says it did not fast-forward" grep -q "not fast-forwarded" <<<"$out"
 
 # Test 14: the ref form's autostash pop conflicts (no merge=union): git exits
@@ -567,9 +567,24 @@ ref_commit "$fix" "- [s](s.md)" s.md "the phase PR's version"
 out="$(run_in "$INT" "$SCRIPT" origin "$REF" 2>&1)" && rc=0 || rc=$?
 check_eq "t17d: exits 0" "0" "$rc"
 check "t17d: reports the kept set-aside" grep -q "KEPT set-aside notes in" <<<"$out"
-aside="$(find "$(git -C "$INT" rev-parse --absolute-git-dir)" -maxdepth 1 -name 'caliper-pull-main.*' ! -name '*.pre.*' | head -1)"
-check_eq "t17d: integration copy kept" "integration edit" "$(cat "$aside/$MEM/s.md" 2>/dev/null || true)"
+aside="$(aside_dir "$fix/main/.git")"
+check_eq "t17d: integration copy kept in the common git dir" "integration edit" "$(cat "$aside/$MEM/s.md" 2>/dev/null || true)"
+git -C "$fix/main" worktree remove --force "$INT"
+check_eq "t17d: ... which survives removing the worktree" "integration edit" "$(cat "$aside/$MEM/s.md" 2>/dev/null || true)"
 check_eq "t17d: main's copy untouched" "main edit" "$(cat "$fix/main/$MEM/s.md")"
+# t17e: the bare form in a linked worktree whose branch tracks main syncs a
+# differing copy to main first, like the ref form, then sets it aside.
+fix="$(new_fixture t17e union)"
+git -C "$fix/main" worktree add -q --track -b feat "$fix/main/.claude/worktrees/feat" origin/main
+WT="$fix/main/.claude/worktrees/feat"
+upstream_commit "$fix" "- [s](s.md)" s.md "the PR's version"
+echo "worktree draft" > "$WT/$MEM/s.md"
+out="$(run_in "$WT" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
+check_eq "t17e: exits 0" "0" "$rc"
+check_eq "t17e: at origin's main tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$WT" rev-parse HEAD)"
+check "t17e: reports the sync" grep -q "REMOVED untracked .*s.md (differs from the incoming copy; synced" <<<"$out"
+check_eq "t17e: main got the draft first" "worktree draft" "$(cat "$fix/main/$MEM/s.md")"
+check_eq "t17e: nothing kept" "" "$(aside_dir "$fix/main/.git")"
 fix="$(int_fixture t17c union)"
 INT="$fix/main/.claude/worktrees/feat"
 ref_commit "$fix" "- [up](up.md)"

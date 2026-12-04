@@ -26,7 +26,8 @@ set -euo pipefail
 #     it is kept, named, in the set-aside directory for the user to diff. In a
 #     linked worktree it is synced to the main checkout first, and kept only
 #     when main's copy still differs from it; the main checkout is the sync
-#     target itself, so there it is always kept.
+#     target itself, so there it is always kept. The directory is under the
+#     common git dir, so removing a linked worktree doesn't delete it.
 #     If the pull fails, set-aside files are put back,
 #     unless its rebase stopped partway: then they stay set aside, named.
 #   - After pulling, unmerged paths mean the autostash pop conflicted (e.g.
@@ -103,8 +104,8 @@ elif git fetch -q; then
   UPSTREAM="$(git rev-parse -q --verify '@{u}^{commit}' 2>/dev/null)" || UPSTREAM=""
 fi
 
-# In a linked worktree (orchestrate's integration worktree, via the ref
-# form), untracked memory is a seeded copy of the main checkout's, and a
+# In a linked worktree (such as orchestrate's integration worktree),
+# untracked memory is a seeded copy of the main checkout's, and a
 # phase PR may commit a newer version of a note seeded before the phase
 # began. Such a differing copy is synced back to main first (only when one
 # exists, so other repos never wait on the sync lock). A failed sync moves
@@ -116,7 +117,7 @@ linked=0
 removed=()
 same=()
 differ=()
-ASIDE="$(git rev-parse --absolute-git-dir)/caliper-pull-main.$$"
+ASIDE="$common_dir/caliper-pull-main.$$"
 if [[ -n "$UPSTREAM" ]]; then
   while IFS= read -r -d '' rel; do
     up="$(git rev-parse -q --verify "$UPSTREAM:$rel" 2>/dev/null)" || continue
@@ -186,7 +187,7 @@ else
 fi
 if [[ $rc -eq 0 ]]; then
   if [[ $keep_aside -eq 1 ]]; then
-    echo "KEPT set-aside notes in $ASIDE: a copy there differs from the incoming one and may be the only one; diff it against the pulled note"
+    echo "KEPT set-aside notes in $ASIDE: a copy there differs from the incoming one and may be the only one; diff it against the pulled note, then delete the directory"
   else
     rm -rf -- "$ASIDE"
   fi
