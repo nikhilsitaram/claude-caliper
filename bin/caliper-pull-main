@@ -128,8 +128,6 @@ if [[ -n "$UPSTREAM" ]]; then
     fi
   done < <(git ls-files -z -o --exclude-standard -- .claude/agent-memory)
 fi
-# Sync is copy-if-newer, so it can leave main with different content (main's
-# copy was as new or newer). Then the set-aside copy is the only one: keep it.
 keep_aside=0
 if [[ ${#differ[@]} -gt 0 && $linked -eq 1 ]]; then
   "$(dirname "$0")/sync-agent-memory" "$PWD" || {
@@ -159,6 +157,9 @@ if [[ ${#differ[@]} -gt 0 ]]; then
     if [[ $linked -eq 0 ]]; then
       keep_aside=1
       set_aside "$rel" "differs from the incoming copy; kept in $ASIDE"
+    # Sync is copy-if-newer, so it can leave main with different content
+    # (main's copy was as new or newer). Then the set-aside copy is the only
+    # one: keep it. One comparison decides both the message and the keep.
     elif cmp -s -- "$rel" "$main_root/$rel"; then
       set_aside "$rel" "differs from the incoming copy; synced to the main checkout first"
     else

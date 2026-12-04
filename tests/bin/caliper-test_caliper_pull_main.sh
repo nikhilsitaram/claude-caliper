@@ -109,7 +109,8 @@ fix="$(new_fixture t3 union)"
 upstream_commit "$fix" "- [n](n.md)" n.md "upstream note"
 echo "- [mine](mine.md)" >> "$fix/main/$MEM/MEMORY.md"
 echo "local note" > "$fix/main/$MEM/n.md"
-out="$(run_in "$fix/main" "$SCRIPT" 2>&1)" && rc=0 || rc=$?
+# exec keeps the PID, so the pid file holds the run's $$.
+out="$(run_in "$fix/main" bash -c 'echo $$ > "$1"; exec "$0"' "$SCRIPT" "$fix/pid" 2>&1)" && rc=0 || rc=$?
 check_eq "t3: exits 0" "0" "$rc"
 check_eq "t3: main at origin's tip" "$(git -C "$fix/origin.git" rev-parse main)" "$(git -C "$fix/main" rev-parse HEAD)"
 check_eq "t3: upstream's note in place" "upstream note" "$(cat "$fix/main/$MEM/n.md")"
@@ -118,6 +119,7 @@ check "t3: reports it kept" grep -q "KEPT set-aside notes in" <<<"$out"
 aside="$(aside_dir "$fix/main/.git")"
 check_eq "t3: local copy kept in the set-aside dir" "local note" "$(cat "$aside/$MEM/n.md" 2>/dev/null || true)"
 check "t3: names where it is" grep -qF "$aside" <<<"$out"
+check "t3: the kept dir isn't named by PID (a reused PID would reach it)" test "$(basename "$aside")" != "caliper-pull-main.$(cat "$fix/pid")"
 upstream_commit "$fix" "- [later](later.md)"
 run_in "$fix/main" "$SCRIPT" >/dev/null 2>&1 && rc=0 || rc=$?
 check_eq "t3: a later pull with nothing to set aside exits 0" "0" "$rc"
