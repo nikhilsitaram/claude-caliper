@@ -44,11 +44,11 @@ git fetch origin
 git merge-base --is-ancestor origin/<BASE_BRANCH> HEAD
 ```
 
-If behind (non-zero exit): `git rebase origin/<BASE_BRANCH>`. Behind or not, then run `caliper-memory-index normalize origin/<BASE_BRANCH>`: it commits the agent-memory index collapsed to one line per note when a `merge=union` rebase (this one, or a "base moved" one) doubled a pointer (exit 127: plugin updated mid-session, stop and tell the user to restart). After a rebase or a COMMITTED line, `git push -u origin HEAD --force-with-lease`. `<BASE_BRANCH>` is written in as a literal — the worktree-isolation guard refuses a `$VAR` git argument not assigned in the same call (**See:** `skills/design/worktree-isolation.md`).
+If behind (non-zero exit): `git rebase origin/<BASE_BRANCH>`; if it conflicts, stop and ask the user. Behind or not, then run `caliper-memory-index normalize origin/<BASE_BRANCH>`: it commits the agent-memory index collapsed to one line per note when a `merge=union` rebase (this one, or a "base moved" one) doubled a pointer (exit 127: plugin updated mid-session, stop and tell the user to restart). After a rebase or a COMMITTED line, `git push -u origin HEAD --force-with-lease`. `<BASE_BRANCH>` is written in as a literal — the worktree-isolation guard refuses a `$VAR` git argument not assigned in the same call (**See:** `skills/design/worktree-isolation.md`).
 
 Use bare `git fetch origin` (no branch arg) so the remote-tracking ref `refs/remotes/origin/<BASE_BRANCH>` actually advances. `git fetch origin <BASE_BRANCH>` only updates `FETCH_HEAD`, leaving `origin/<BASE_BRANCH>` stale — which silently widens the reviewer's diff scope when other PRs merge during the session.
 
-If rebased, log it. If conflicts, stop and ask user. After force-push, only process comments posted *after* the push timestamp.
+If rebased, log it. After force-push, only process comments posted *after* the push timestamp.
 
 ### Step 4: Dispatch Subagent in Background
 

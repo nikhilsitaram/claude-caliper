@@ -45,7 +45,8 @@ set -euo pipefail
 #       any point after the rebase, and again: a clean index is untouched.
 #       An index with uncommitted changes is skipped with a warning. A repo
 #       that doesn't track its memory is a no-op. Exit 0 unless the base
-#       doesn't resolve or a git step fails. pr-create, pr-review, pr-merge
+#       doesn't resolve, a rebase, merge or cherry-pick is in progress, or a
+#       git step fails. pr-create, pr-review, pr-merge
 #       and coordinate run it after their rebases.
 #
 # POSIX awk only (mawk, BWK, gawk); bash 3.2.
@@ -161,6 +162,15 @@ normalize() {
     exit 1
   }
   cd "$(git rev-parse --show-toplevel)"
+  # Mid-rebase (stopped on a conflict) or mid-merge, a commit would land on
+  # a half-replayed branch or be refused: run once it's finished.
+  local p
+  for p in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD; do
+    if [[ -e "$(git rev-parse --path-format=absolute --git-path "$p")" ]]; then
+      echo "ERROR: a rebase, merge or cherry-pick is in progress; finish it, then run normalize again" >&2
+      exit 1
+    fi
+  done
   # Note names are file names: never read them as glob pathspecs.
   export GIT_LITERAL_PATHSPECS=1
   local changed=()

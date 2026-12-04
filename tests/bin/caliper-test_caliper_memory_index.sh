@@ -184,6 +184,31 @@ r="$(repo n8 '# Index')"
 normalize "$r" no-such-ref >/dev/null 2>&1 && rc=0 || rc=$?
 check "n8: unknown base exits non-zero" test "$rc" -ne 0
 
+# N9: a rebase stopped on a conflict elsewhere, with the doubled index
+# already replayed: normalize refuses, touching nothing, rather than
+# committing onto a half-replayed branch.
+r="$(repo n9 '# Index' '- [a](a.md) — v1')"
+echo base > "$r/app.txt"
+git -C "$r" add app.txt
+git -C "$r" commit -qm app
+git -C "$r" checkout -qb B
+append "$r" "B: index b" '- [b](b.md) — b'
+echo branch > "$r/app.txt"
+git -C "$r" commit -qam "B: app"
+git -C "$r" checkout -q main
+edit "$r" "A: reword a" 's/v1/v2/'
+echo main > "$r/app.txt"
+git -C "$r" commit -qam "A: app"
+git -C "$r" checkout -q B
+git -C "$r" rebase -q main >/dev/null 2>&1 || true
+check "n9: precondition: the rebase stopped" test -d "$r/.git/rebase-merge"
+check_eq "n9: precondition: a is indexed twice" "2" "$(grep -c '(a.md)' "$r/$MEM/MEMORY.md")"
+sum0="$(cksum < "$r/$MEM/MEMORY.md")"
+out="$(normalize "$r" main 2>&1)" && rc=0 || rc=$?
+check "n9: refuses mid-rebase" test "$rc" -ne 0
+check "n9: says why" grep -q "in progress" <<<"$out"
+check_eq "n9: index untouched" "$sum0" "$(cksum < "$r/$MEM/MEMORY.md")"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]
