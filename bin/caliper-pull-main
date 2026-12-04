@@ -137,9 +137,6 @@ if [[ ${#differ[@]} -gt 0 && $linked -eq 1 ]]; then
     exit 1
   }
   main_root="$("$(dirname "$0")/caliper-main-root")"
-  for rel in "${differ[@]}"; do
-    cmp -s -- "$rel" "$main_root/$rel" || keep_aside=1
-  done
 fi
 # A kept directory outlives the run, so it gets a unique name (a PID is
 # reused), made only when something is set aside: a later run never removes
@@ -165,6 +162,7 @@ if [[ ${#differ[@]} -gt 0 ]]; then
     elif cmp -s -- "$rel" "$main_root/$rel"; then
       set_aside "$rel" "differs from the incoming copy; synced to the main checkout first"
     else
+      keep_aside=1
       set_aside "$rel" "differs from the incoming copy and from the main checkout's; kept in $ASIDE"
     fi
   done
