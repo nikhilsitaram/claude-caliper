@@ -29,9 +29,14 @@ set -euo pipefail
 #     overwritten"). The target's copy ships with its own PR instead. Where
 #     the task's copy is newer (an edit), it replaces the target's (saved
 #     first under the target's git dir), so that PR carries the edit, not a
-#     stale copy; a held MEMORY.md index gets this worktree's new lines
-#     appended instead. A target copy identical to a note the branch already
-#     carries is removed, so the merge can bring it back tracked.
+#     stale copy. A held MEMORY.md index is merged per pointer instead, with
+#     sync-agent-memory's policy (caliper-memory-index merge): a pointer the
+#     target lacks is appended, and this worktree's reworded line replaces
+#     the target's in place when its side is the newer (decided by the
+#     notes' mtimes, before any note is copied), so a sibling's stale seeded
+#     line never undoes an earlier task's reword. Lines without a pointer
+#     are a plain union. A target copy identical to a note the branch
+#     already carries is removed, so the merge can bring it back tracked.
 #   - Only paths under .claude/agent-memory go in the commit; anything else
 #     left in the worktree, staged or not, stays as it was.
 #
@@ -89,21 +94,62 @@ MEMDIR=".claude/agent-memory"
 # ("caf\303\251.md"), which grep -qxF would never match.
 held=""
 [[ -n "$TARGET" ]] && held="$(git -C "$TARGET" ls-files -z -o --exclude-standard -- "$MEMDIR" | tr '\0' '\n')"
-git -C "$WORKTREE" add -u -- "$MEMDIR"
+untracked=()
 while IFS= read -r -d '' rel; do
-  if [[ -n "$held" ]] && grep -qxF -- "$rel" <<<"$held"; then
-    if [[ "$(basename "$rel")" == "MEMORY.md" ]]; then
-      # An index is a set of pointer lines, and sibling tasks each add their
-      # own: union them in (as sync-agent-memory does) so no task's pointer
-      # is replaced by another's copy.
-      new_lines="$(awk 'FILENAME == ARGV[1] { seen[$0]=1; next } $0 ~ /[^[:space:]]/ && !seen[$0]++' "$TARGET/$rel" "$WORKTREE/$rel")"
-      if [[ -n "$new_lines" ]]; then
-        [[ -n "$(tail -c1 "$TARGET/$rel")" ]] && printf '\n' >> "$TARGET/$rel"
-        printf '%s\n' "$new_lines" >> "$TARGET/$rel"
-        echo "UPDATED untracked $TARGET/$rel with this worktree's index lines"
-      fi
-      continue
+  untracked+=("$rel")
+done < <(git -C "$WORKTREE" ls-files -z -o --exclude-standard -- "$MEMDIR")
+
+# index_winners <rel>: the keys of index <rel> whose worktree side is the
+# newer, as sync-agent-memory decides them against main: the target lacks
+# the note, the worktree's note is newer (a tracked note unchanged against
+# HEAD has only a checkout mtime, so it ties), or the two tie and the
+# worktree's index is newer. Run before any note is copied into the target,
+# since cp -p evens the mtimes out.
+index_winners() {
+  local dir k note w t
+  dir="$(dirname "$1")"
+  while IFS= read -r k; do
+    note="$k"; [[ "$dir" == "." ]] || note="$dir/$k"
+    w="$WORKTREE/$note" t="$TARGET/$note"
+    if [[ ! -e "$t" ]]; then
+      echo "$k"
+    elif [[ -n "$(git -C "$WORKTREE" ls-files -- "$note")" ]] && git -C "$WORKTREE" diff --quiet HEAD -- "$note"; then
+      [[ "$WORKTREE/$1" -nt "$TARGET/$1" ]] && echo "$k"
+    elif [[ "$w" -nt "$t" ]]; then
+      echo "$k"
+    elif [[ ! "$t" -nt "$w" && "$WORKTREE/$1" -nt "$TARGET/$1" ]]; then
+      echo "$k"
     fi
+  done < <("$IDX" keys "$WORKTREE/$1")
+}
+
+# A held index is a set of pointer lines, and sibling tasks each add their
+# own: merge it per pointer, as sync-agent-memory merges main's, so no
+# task's pointer is replaced by another's copy, a task's reworded pointer
+# replaces the target's line in place, and a sibling's stale seeded line
+# doesn't undo it. First, before the note copies below.
+IDX="$(dirname "$0")/caliper-memory-index"
+# Length guard: "${a[@]}" on an empty array trips set -u on bash 3.2.
+if [[ -n "$held" && ${#untracked[@]} -gt 0 ]]; then
+  for rel in "${untracked[@]}"; do
+    [[ "$(basename "$rel")" == "MEMORY.md" ]] && grep -qxF -- "$rel" <<<"$held" || continue
+    # The tmp is named .sync.* so crash litter is skipped by seed and sync.
+    tmp="$(dirname "$TARGET/$rel")/.sync.tmp.$$"
+    "$IDX" merge <(index_winners "$rel") <(git -C "$WORKTREE" show "HEAD:$rel" 2>/dev/null) \
+      "$TARGET/$rel" "$WORKTREE/$rel" > "$tmp"
+    if [[ -s "$tmp" ]]; then
+      mv -- "$tmp" "$TARGET/$rel"
+      echo "UPDATED untracked $TARGET/$rel with this worktree's index lines"
+    else
+      rm -f -- "$tmp"
+    fi
+  done
+fi
+
+git -C "$WORKTREE" add -u -- "$MEMDIR"
+for rel in ${untracked[@]+"${untracked[@]}"}; do
+  if [[ -n "$held" ]] && grep -qxF -- "$rel" <<<"$held"; then
+    [[ "$(basename "$rel")" == "MEMORY.md" ]] && continue
     # Newer, not merely different: seed's cp -p keeps the original mtime, so
     # a sibling task's unedited copy never replaces an edit already copied.
     # The replaced copy is saved first: an agent working in the target may
@@ -118,7 +164,7 @@ while IFS= read -r -d '' rel; do
     continue
   fi
   git -C "$WORKTREE" add -- "$rel"
-done < <(git -C "$WORKTREE" ls-files -z -o --exclude-standard -- "$MEMDIR")
+done
 
 committed=0
 if ! git -C "$WORKTREE" diff --cached --quiet -- "$MEMDIR"; then
