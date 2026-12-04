@@ -209,6 +209,43 @@ check "n9: refuses mid-rebase" test "$rc" -ne 0
 check "n9: says why" grep -q "in progress" <<<"$out"
 check_eq "n9: index untouched" "$sum0" "$(cksum < "$r/$MEM/MEMORY.md")"
 
+# N10: a refused commit (a pre-commit hook) exits non-zero and puts HEAD's
+# index back, so the tree stays clean and a rerun can try again rather
+# than skipping a dirty index and exiting 0.
+r="$(repo n10 '# Index' '- [a](a.md) — v1')"
+git -C "$r" checkout -qb B
+append "$r" "B: index b" '- [b](b.md) — b'
+git -C "$r" checkout -q main
+edit "$r" "A: reword a" 's/v1/v2/'
+git -C "$r" checkout -q B
+git -C "$r" rebase -q main
+printf '#!/bin/sh\nexit 1\n' > "$r/.git/hooks/pre-commit"
+chmod +x "$r/.git/hooks/pre-commit"
+head0="$(git -C "$r" rev-parse HEAD)"
+out="$(normalize "$r" main 2>&1)" && rc=0 || rc=$?
+check "n10: a refused commit exits non-zero" test "$rc" -ne 0
+check_eq "n10: nothing committed" "$head0" "$(git -C "$r" rev-parse HEAD)"
+check_eq "n10: HEAD's index put back (tree clean)" "" "$(git -C "$r" status --porcelain)"
+rm -f "$r/.git/hooks/pre-commit"
+normalize "$r" main >/dev/null 2>&1 && rc=0 || rc=$?
+check_eq "n10: once the hook allows it, a rerun commits" "0 1" "$rc $(grep -c '(a.md)' "$r/$MEM/MEMORY.md")"
+check_eq "n10: no temp file left behind" "" "$(find "$r/$MEM" -name '.sync.*')"
+
+# --- winners ------------------------------------------------------------------
+# The key's note beside <src> decides: absent from <dest>'s directory, listed
+# as won, or listed as tied with <src> the newer index.
+w="$TMPDIR_BASE/win" && mkdir -p "$w/src" "$w/dest"
+printf '%s\n' '- [n](new.md)' '- [w](won.md)' '- [t](tied.md)' '- [l](lost.md)' > "$w/src/MEMORY.md"
+cp "$w/src/MEMORY.md" "$w/dest/MEMORY.md"
+touch "$w/dest/won.md" "$w/dest/tied.md" "$w/dest/lost.md"
+printf '%s\n' "$w/src/won.md" > "$w/won" && printf '%s\n' "$w/src/tied.md" > "$w/tied"
+touch -t 202001010000 "$w/dest/MEMORY.md"
+check_eq "winners: absent, won, and tied with a newer index" "$(printf 'new.md\nwon.md\ntied.md')" \
+  "$("$SCRIPT" winners "$w/src/MEMORY.md" "$w/dest/MEMORY.md" "$w/won" "$w/tied")"
+touch -t 203001010000 "$w/dest/MEMORY.md"
+check_eq "winners: a tie loses to a newer dest index" "$(printf 'new.md\nwon.md')" \
+  "$("$SCRIPT" winners "$w/src/MEMORY.md" "$w/dest/MEMORY.md" "$w/won" "$w/tied")"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

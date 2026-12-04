@@ -11,6 +11,13 @@ set -euo pipefail
 #
 #   keys <index>
 #       Print each line's key, one per line, skipping lines without one.
+#   winners <src> <dest> <won> <tied>
+#       Print the keys of index <src> whose source side is the newer, for
+#       merge's <winners>: <dest>'s directory lacks the note, or the note
+#       (its path beside <src>) is listed in <won>, or it is listed in <tied>
+#       and <src> is newer than <dest>. The caller classifies its notes into
+#       <won> and <tied> (newline lists of paths), recorded before any copy
+#       evens the mtimes out. sync-agent-memory and caliper-commit-memory.
 #   merge <winners> <committed> <dest> <src>
 #       Merge index <src> into index <dest>: a key <dest> lacks is appended;
 #       where both index a key differently, <src>'s line replaces <dest>'s in
@@ -43,6 +50,9 @@ set -euo pipefail
 #       the base tip itself indexes more than once, or with no single such
 #       line, is left alone. History, not pre-rebase state, so it can run at
 #       any point after the rebase, and again: a clean index is untouched.
+#       (Not base..HEAD: the replayed commit's diff shows the resurrected
+#       stale line as added.) The cost: a branch that restores a wording the
+#       base once held loses to the base tip's line.
 #       An index with uncommitted changes is skipped with a warning. A repo
 #       that doesn't track its memory is a no-op. Exit 0 unless the base
 #       doesn't resolve, a rebase, merge or cherry-pick is in progress, or a
@@ -53,6 +63,7 @@ set -euo pipefail
 
 usage() {
   echo "Usage: caliper-memory-index keys <index>" >&2
+  echo "       caliper-memory-index winners <src> <dest> <won> <tied>" >&2
   echo "       caliper-memory-index merge <winners> <committed> <dest> <src>" >&2
   echo "       caliper-memory-index dedupe <head> <before> <pre> <index>" >&2
   echo "       caliper-memory-index normalize <base-ref>" >&2
@@ -74,6 +85,17 @@ KEY_FN='function key(s,  t) {
 
 keys() {
   awk "$KEY_FN"' { k = key($0); if (k != "") print k }' "$1"
+}
+
+winners() {
+  local sdir ddir k
+  sdir="$(dirname "$1")" ddir="$(dirname "$2")"
+  while IFS= read -r k; do
+    if [[ ! -e "$ddir/$k" ]] || grep -qxF -- "$sdir/$k" "$3" \
+      || { grep -qxF -- "$sdir/$k" "$4" && [[ "$1" -nt "$2" ]]; }; then
+      echo "$k"
+    fi
+  done < <(keys "$1")
 }
 
 merge() {
@@ -174,6 +196,8 @@ normalize() {
   # Note names are file names: never read them as glob pathspecs.
   export GIT_LITERAL_PATHSPECS=1
   local changed=()
+  NORM_TMP=""
+  trap 'if [[ -n "$NORM_TMP" ]]; then rm -f -- "$NORM_TMP"; fi' EXIT
   while IFS= read -r -d '' rel; do
     [[ "$(basename "$rel")" == "MEMORY.md" && -f "$rel" ]] || continue
     if ! git diff --quiet HEAD -- "$rel"; then
@@ -182,6 +206,7 @@ normalize() {
     fi
     # The tmp is named .sync.* so crash litter is skipped by seed and sync.
     tmp="$(dirname "$rel")/.sync.normalize.$$"
+    NORM_TMP="$tmp"
     # Every line a base commit added (a diff's + lines, less file headers).
     collapse <(git log -p --no-color --no-ext-diff --format= "$base" -- "$rel" \
                  | awk '/^\+\+\+ / { next } /^\+/ { print substr($0, 2) }') \
@@ -193,10 +218,19 @@ normalize() {
     else
       rm -f -- "$tmp"
     fi
+    NORM_TMP=""
   done < <(git ls-files -z -- .claude/agent-memory)
   # Length guard: "${a[@]}" on an empty array trips set -u on bash 3.2.
   [[ ${#changed[@]} -gt 0 ]] || return 0
-  git commit -q -m "chore(memory): one index pointer per note" -- "${changed[@]}"
+  if ! git commit -q -m "chore(memory): one index pointer per note" -- "${changed[@]}"; then
+    # Put HEAD's copies back: left rewritten, a rerun would skip them as
+    # uncommitted changes and exit 0 with the double still committed.
+    for rel in "${changed[@]}"; do
+      git show "HEAD:$rel" > "$rel"
+    done
+    echo "ERROR: could not commit the normalized index; restored HEAD's copy" >&2
+    exit 1
+  fi
   echo "COMMITTED the normalized index as $(git rev-parse --short HEAD)"
 }
 
@@ -204,6 +238,7 @@ normalize() {
 mode="$1"; shift
 case "$mode" in
   keys)      [[ $# -eq 1 ]] || usage; keys "$@" ;;
+  winners)   [[ $# -eq 4 ]] || usage; winners "$@" ;;
   merge)     [[ $# -eq 4 ]] || usage; merge "$@" ;;
   dedupe)    [[ $# -eq 4 ]] || usage; dedupe "$@" ;;
   normalize) [[ $# -eq 1 && -n "$1" ]] || usage; normalize "$1" ;;

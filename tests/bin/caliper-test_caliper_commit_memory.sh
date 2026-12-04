@@ -451,6 +451,18 @@ check_eq "t20: a1 finishes" "0" "$rc"
 check_eq "t20: held index byte-identical" "$sum0" "$(cksum < "$phase/$Y/MEMORY.md")"
 check "t20: held index not rewritten" test ! "$phase/$Y/MEMORY.md" -nt "$fix/app.txt"
 
+# Test 21: a .sync.* temp file a crashed sync or normalize left behind is
+# litter, never committed.
+fix="$(new_fixture t21 tracked union)"
+phase="$fix/.claude/worktrees/phase-a"
+task "$fix" a1 alpha
+wt="$phase/.claude/worktrees/a1"
+echo litter > "$wt/$MEM/.sync.normalize.999"
+"$SCRIPT" "$wt" "chore(a1): agent memory" "$phase" >/dev/null 2>&1 && rc=0 || rc=$?
+check_eq "t21: exits 0" "0" "$rc"
+check "t21: the note is committed" git -C "$wt" cat-file -e "HEAD:$MEM/alpha.md"
+check_eq "t21: the temp file is not" "" "$(git -C "$wt" ls-files -- "$MEM/.sync.normalize.999")"
+
 echo ""
 echo "Passed: $pass, Failed: $fail"
 [[ "$fail" -eq 0 ]]

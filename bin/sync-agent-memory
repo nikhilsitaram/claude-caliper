@@ -127,10 +127,11 @@ if [[ -n "$tracked" ]]; then
   changed="$(git -C "$WORKTREE" diff --no-renames --name-only -z HEAD -- .claude/agent-memory 2>/dev/null | tr '\0' '\n')" || changed=""
 fi
 
-# Notes whose worktree copy is the newer side (copied below, or absent from
-# main), and notes that tie (equal mtimes, or a skipped tracked note main
-# also has): the index merge after the loop keys its choice on them. Recorded before copying, since cp -p evens
-# the mtimes out. Newline lists: bash 3.2 has no associative arrays.
+# Notes (worktree paths) whose worktree copy is the newer side (copied
+# below, or absent from main), and notes that tie (equal mtimes, or a
+# skipped tracked note main also has): the index merge after the loop keys
+# its choice on them. Recorded before copying, since cp -p evens the mtimes
+# out. Newline lists: bash 3.2 has no associative arrays.
 won="" tied="" indexes=""
 
 # Skip our own control paths (lock dir, tmp files) so they never round-trip into
@@ -149,7 +150,7 @@ while IFS= read -r -d '' src_file; do
     # its pointer can still land (main's copy may be older, from before the
     # PR edited the note), while the committed-line check in the merge keeps
     # HEAD's unedited line from beating main's.
-    [[ -f "$dest_file" ]] && tied+="$rel"$'\n'
+    [[ -f "$dest_file" ]] && tied+="$src_file"$'\n'
     continue
   fi
   mkdir -p "$(dirname "$dest_file")"
@@ -157,40 +158,32 @@ while IFS= read -r -d '' src_file; do
   if [[ "$(basename "$src_file")" == "MEMORY.md" && -f "$dest_file" ]]; then
     indexes+="$rel"$'\n'
   elif [[ ! -e "$dest_file" || "$src_file" -nt "$dest_file" ]]; then
-    won+="$rel"$'\n'
+    won+="$src_file"$'\n'
     cp -p "$src_file" "$dest_file"
   elif [[ ! "$dest_file" -nt "$src_file" ]]; then
-    tied+="$rel"$'\n'
+    tied+="$src_file"$'\n'
   fi
 done < <(find "$SRC" -type f -not -path '*/.sync.*' -print0)
 
 IDX="$(dirname "$0")/caliper-memory-index"
 
-# Merge each index (policy in the header; the key and the keyed merge are
-# caliper-memory-index's). It reads the targets whose worktree side is
-# newer, the worktree's committed index (empty when untracked), main's
-# index, then the worktree's, and prints the merged index only when
-# something changed, so an empty result leaves main's file byte-identical
-# (no rewrite, no mtime churn).
+# Merge each index (policy in the header; the key, which side wins and the
+# keyed merge are caliper-memory-index's). The merge reads the targets
+# whose worktree side is newer, the worktree's committed index (empty when
+# untracked), main's index, then the worktree's, and prints the merged
+# index only when something changed, so an empty result leaves main's file
+# byte-identical (no rewrite, no mtime churn).
 while IFS= read -r rel; do
   [[ -n "$rel" ]] || continue
   src_file="$SRC/$rel" dest_file="$DEST/$rel"
   cmp -s "$src_file" "$dest_file" && continue
-  dir="$(dirname "$rel")"
-  winners=""
-  while IFS= read -r k; do
-    note="$k"; [[ "$dir" == "." ]] || note="$dir/$k"
-    if [[ ! -e "$DEST/$note" ]] || grep -qxF -- "$note" <<<"$won" \
-      || { grep -qxF -- "$note" <<<"$tied" && [[ "$src_file" -nt "$dest_file" ]]; }; then
-      winners+="$k"$'\n'
-    fi
-  done < <("$IDX" keys "$src_file")
   # The tmp is named .sync.* so crash litter is skipped by both seed and sync.
   SYNC_TMP="$(dirname "$dest_file")/.sync.tmp.$$"
   # A line the worktree's committed index holds is HEAD's (seed leaves
   # tracked files at HEAD), not an edit, so it never replaces main's line:
   # a sibling's note edit or unrelated append must not undo main's reword.
-  "$IDX" merge <(printf '%s' "$winners") <(git -C "$WORKTREE" show "HEAD:.claude/agent-memory/$rel" 2>/dev/null) \
+  "$IDX" merge <("$IDX" winners "$src_file" "$dest_file" <(printf '%s' "$won") <(printf '%s' "$tied")) \
+      <(git -C "$WORKTREE" show "HEAD:.claude/agent-memory/$rel" 2>/dev/null) \
       "$dest_file" "$src_file" > "$SYNC_TMP"
   if [[ -s "$SYNC_TMP" ]]; then
     mv "$SYNC_TMP" "$dest_file"
