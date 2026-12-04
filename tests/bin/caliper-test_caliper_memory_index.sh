@@ -245,6 +245,14 @@ check_eq "winners: absent, won, and tied with a newer index" "$(printf 'new.md\n
 touch -t 203001010000 "$w/dest/MEMORY.md"
 check_eq "winners: a tie loses to a newer dest index" "$(printf 'new.md\nwon.md')" \
   "$("$SCRIPT" winners "$w/src/MEMORY.md" "$w/dest/MEMORY.md" "$w/won" "$w/tied")"
+# Callers pass the lists as pipes (<(...)), readable once: every key must
+# still see them, not just the first.
+printf '%s\n' '- [w](won.md)' '- [w2](won2.md)' '- [t](tied.md)' '- [t2](tied2.md)' > "$w/src/MEMORY.md"
+touch "$w/dest/won2.md" "$w/dest/tied2.md"
+touch -t 202001010000 "$w/dest/MEMORY.md"
+check_eq "winners: lists given as pipes reach every key" "$(printf 'won.md\nwon2.md\ntied.md\ntied2.md')" \
+  "$("$SCRIPT" winners "$w/src/MEMORY.md" "$w/dest/MEMORY.md" \
+      <(printf '%s\n' "$w/src/won.md" "$w/src/won2.md") <(printf '%s\n' "$w/src/tied.md" "$w/src/tied2.md"))"
 
 echo ""
 echo "Passed: $pass, Failed: $fail"

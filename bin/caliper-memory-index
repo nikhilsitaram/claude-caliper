@@ -88,11 +88,14 @@ keys() {
 }
 
 winners() {
-  local sdir ddir k
+  local sdir ddir k won tied
   sdir="$(dirname "$1")" ddir="$(dirname "$2")"
+  # Read once: callers pass the lists as pipes (<(...)), which a per-key
+  # grep would drain on the first key.
+  won="$(cat "$3")" tied="$(cat "$4")"
   while IFS= read -r k; do
-    if [[ ! -e "$ddir/$k" ]] || grep -qxF -- "$sdir/$k" "$3" \
-      || { grep -qxF -- "$sdir/$k" "$4" && [[ "$1" -nt "$2" ]]; }; then
+    if [[ ! -e "$ddir/$k" ]] || grep -qxF -- "$sdir/$k" <<<"$won" \
+      || { grep -qxF -- "$sdir/$k" <<<"$tied" && [[ "$1" -nt "$2" ]]; }; then
       echo "$k"
     fi
   done < <(keys "$1")
