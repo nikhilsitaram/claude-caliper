@@ -21,7 +21,7 @@ STANDING RULES
 4. The bar. You're done when caliper-pr-at-bar <PR> exits 0: every bot comment addressed, CI green (checks that also fail on the base branch, and cancelled bot checks, are waived), mergeable, up to date with base. pr-review --automated-fix loops to the bar on its own. If it reports stuck, send me STUCK with its reason and the JSON.
 5. Unrelated issues you notice (skip this rule in focused mode).
    - Simple fix (no design choice, in code you already touch): make it in this PR as its own commit, and list it under UNRELATED FIXES. It stays simple even if it sets off the repo's usual follow-on steps (regenerated files, a version bump and so on); fold it into the ones you're already running.
-   - Anything else (a design decision, or code outside your change): message me your recommendation, so I can route it to the item that owns that code, and keep working on the main task. Don't wait.
+   - Anything else (a design decision, or code outside your change): message me your recommendation. I may route it to the item that owns that code. Keep working on the main task; don't wait.
    - If my answer hasn't come by the time you're at the bar, file an issue and link it in the report.
 6. Crossed messages. Before acting on any instruction from me, re-read the live PR state. My message may predate your last push.
 7. Report. When at the bar, send exactly the REPORT block below, then wait. Don't clean up yet.
@@ -44,6 +44,6 @@ LIVE EVIDENCE: <quoted output showing the change working, or "none: <why>">
 DEVIATIONS: <departures from this brief, or none>
 UNVERIFIED CLAIMS: <behaviour you assert but still couldn't verify after trying (exercise it live, run or write a test, trace the code path), each with why, e.g. "needs a real parallel run"; or none>
 UNRELATED FIXES: <sha: what, or none>
-OPEN QUESTIONS: <design questions sent to me and still open, or none>
+OPEN QUESTIONS: <findings sent to me: still open, or where I routed them; or none>
 CLEANUP: waiting for "merged"
 ```
