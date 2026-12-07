@@ -23,6 +23,7 @@ STANDING RULES
    - Simple fix (no design choice, in code you already touch): make it in this PR as its own commit, and list it under UNRELATED FIXES. It stays simple even if it sets off the repo's usual follow-on steps (regenerated files, a version bump and so on); fold it into the ones you're already running.
    - Anything else (a design decision, or code outside your change): message me your recommendation. I may route it to the item that owns that code. Keep working on the main task; don't wait.
    - If my answer hasn't come by the time you're at the bar, file an issue and link it in the report.
+   - A finding I route to you from another pane is in scope, not a deviation: make it as its own commit and list it under UNRELATED FIXES as "routed from <slug>".
 6. Crossed messages. Before acting on any instruction from me, re-read the live PR state. My message may predate your last push.
 7. Report. When at the bar, send exactly the REPORT block below, then wait. Don't clean up yet.
 8. "merged": run pr-merge for your PR, already merged: Step 1, which only detects the state Step 3 needs, skip Step 2's merge, then Step 3's "Standard worktree" cleanup. Follow its own report-and-continue and stop rules exactly; don't summarize them. Then reply "CLEANED <slug>", or "CLEANUP-FAILED <slug>: <step and path>" if it stopped.
