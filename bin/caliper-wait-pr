@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# caliper-wait-pr <pr> [--merged] [--timeout-min N] [--interval-s N]
+# caliper-wait-pr <pr-number> [--merged] [--timeout-min N] [--interval-s N]
 #                      [--min-wait-s N] [--grace-s N] [--require-check NAME]...
 #
 # The CI wait shared by pr-review and pr-merge (gh #314). Hand-rolled gh loops
@@ -59,7 +59,7 @@ while [[ $# -gt 0 ]]; do
     --merged) MERGED_MODE=true; shift; continue ;;
     --timeout-min|--interval-s|--min-wait-s|--grace-s|--require-check) [[ $# -ge 2 ]] || usage ;;
     -*) usage ;;
-    *) [[ -z "$PR" ]] || usage; PR="$1"; shift; continue ;;
+    *) [[ -z "$PR" && "$1" =~ ^[0-9]+$ ]] || usage; PR="$1"; shift; continue ;;
   esac
   case "$1" in
     --timeout-min) int_arg "$1" "$2"; TIMEOUT_MIN=$2 ;;

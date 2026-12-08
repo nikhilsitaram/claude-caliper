@@ -124,6 +124,9 @@ run 7 --interval-s 0
 check_eq "zero interval -> 64" 64 "$RC"
 run 7 --require-check
 check_eq "--require-check without a name -> 64" 64 "$RC"
+run feat-branch "${T[@]}"
+check_eq "a branch name, not a PR number -> 64 (REST reads PRs by number)" 64 "$RC"
+check_eq "  ...without calling gh" 0 "$([[ -f "$FAKE/argv" ]] && wc -l < "$FAKE/argv" | tr -d ' ' || echo 0)"
 
 echo "=== unreadable PR fails fast ==="
 scenario ERR -- "$(chk test:pass)"
