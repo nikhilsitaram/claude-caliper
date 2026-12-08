@@ -15,11 +15,13 @@ Dispatch PR review, address feedback, and comment on the PR.
 
 ### Step 1: Setup
 
-Identify the PR from argument, current branch (`gh pr view`), or `gh pr list --author @me --state open`. If multiple candidates, ask the user. Store PR number, branch, URL.
+Read GitHub through `gh api` (REST) throughout this skill, not `gh pr view` / `gh pr checks` / `gh pr comment`: those use GraphQL, which Claude Code cloud sessions refuse with HTTP 403.
 
-Detect: `BASE_BRANCH` from `gh pr view --json baseRefName`, `DEFAULT_BRANCH` from `refs/remotes/origin/HEAD` (fallback for BASE_BRANCH), `WORKTREE_PATH` from `git worktree list` matching branch.
+Identify the PR from argument, current branch (`gh api "repos/{owner}/{repo}/pulls?head={owner}:<branch>&state=open"`), or the open PRs (`gh api "repos/{owner}/{repo}/pulls?state=open"`) whose `.user.login` is you. If multiple candidates, ask the user. Store PR number, branch, URL.
 
-If not on PR branch: use existing worktree if found (`cd` into it), otherwise `gh pr checkout`.
+Detect: `BASE_BRANCH` from `gh api repos/{owner}/{repo}/pulls/$PR_NUMBER --jq .base.ref`, `DEFAULT_BRANCH` from `refs/remotes/origin/HEAD` (fallback for BASE_BRANCH), `WORKTREE_PATH` from `git worktree list` matching branch.
+
+If not on PR branch: use existing worktree if found (`cd` into it), otherwise `git fetch origin <branch>` and `git switch <branch>` (a fork's PR: `gh pr checkout`, which needs GraphQL).
 
 ### Step 2: Mode Selection
 
@@ -119,14 +121,14 @@ Minutes from `caliper-settings get review_wait_minutes` (default 5). Run it with
 GH_USER=$(gh api user -q .login)
 ```
 
-1. Conversation comments: `gh pr view --json comments`
-2. Inline review comments: `gh api repos/{owner}/{repo}/pulls/$PR_NUMBER/comments`
-3. Reviews: `gh pr view --json reviews`
+1. Conversation comments: `gh api --paginate repos/{owner}/{repo}/issues/$PR_NUMBER/comments`
+2. Inline review comments: `gh api --paginate repos/{owner}/{repo}/pulls/$PR_NUMBER/comments`
+3. Reviews: `gh api --paginate repos/{owner}/{repo}/pulls/$PR_NUMBER/reviews`
 
-The author field shape differs by API — `gh pr view --json` reshapes to `.author.login` (sources 1 and 3), while the raw REST endpoint uses `.user.login` (source 2). Filter with a fallback so one expression works on all three:
+All three carry the author as `.user.login`:
 
 ```bash
-jq --arg me "$GH_USER" '[.[] | select((.user.login // .author.login) != $me)]'
+jq --arg me "$GH_USER" '[.[] | select(.user.login != $me)]'
 ```
 
 After filtering, sources 2-3 are bot-only.
@@ -166,7 +168,7 @@ Skip if `--skip-fixes`. Fix each item, run tests (fail = stop), commit and push.
 
 ### Step 9: Comment on PR
 
-Post `gh pr comment`: what was fixed, dismissed (with reasons), no-action. Omit empty sections. Anything answered in its own inline thread (subagent findings, and external inline comments from Step 5/6/8) needs only a roll-up count here plus a restatement of the dismissals — the per-item reasoning lives in the threads, but dismissals are what a human is most likely to re-litigate, so name them. The summary still fully covers conversation-level comments (source 1), review bodies (source 3), and any body-only findings that had no thread.
+Post a PR comment (`gh api repos/{owner}/{repo}/issues/$PR_NUMBER/comments -F body=@<file>`): what was fixed, dismissed (with reasons), no-action. Omit empty sections. Anything answered in its own inline thread (subagent findings, and external inline comments from Step 5/6/8) needs only a roll-up count here plus a restatement of the dismissals — the per-item reasoning lives in the threads, but dismissals are what a human is most likely to re-litigate, so name them. The summary still fully covers conversation-level comments (source 1), review bodies (source 3), and any body-only findings that had no thread.
 
 **Automated-fix mode: reach the bar.** Ready to merge means every bot comment is addressed and CI is green. Automated-fix ends there, or reports that it's stuck; it doesn't stop at "one round done". If this run pushed, rerun the Step 5 wait first. Then run `caliper-pr-at-bar $PR_NUMBER` (add `--allow-no-checks` only when the repo's CLAUDE.md says it has no CI).
 

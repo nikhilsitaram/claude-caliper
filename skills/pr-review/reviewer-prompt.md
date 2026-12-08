@@ -164,8 +164,9 @@ Agent tool (general-purpose):
     - Zero findings: post a review with `body: "No issues found"` and
       `comments: []`
     - If the API rejects the payload (e.g., 422 line-not-in-diff), fall
-      back to a single `gh pr comment {PR_NUMBER}` containing the full
-      Findings table
+      back to a single PR comment containing the full Findings table
+      (`gh api repos/{owner}/{repo}/issues/{PR_NUMBER}/comments -F body=@<file>`;
+      not `gh pr comment`, which uses GraphQL)
 
     The same findings still appear in your Findings table above — the
     table is what the parent uses for wave dedupe.
