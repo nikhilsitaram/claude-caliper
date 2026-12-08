@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# caliper-gh-pr view <pr>
+# caliper-gh-pr threads <pr>
+#
+# The PR reads caliper-wait-pr and caliper-pr-at-bar make, over GitHub's REST
+# API. `gh pr view` and `gh pr checks` go through GraphQL, which Claude Code
+# cloud sessions refuse (HTTP 403 "GitHub GraphQL is not available from Claude
+# Code sessions"), so a helper built on them fails on its first read there.
+#
+# view prints one JSON object in the field shapes `gh pr view --json` and
+# `gh pr checks --json` use, so callers' jq stays as it was:
+#   state             OPEN | CLOSED | MERGED
+#   mergeable         MERGEABLE | CONFLICTING | UNKNOWN (REST's null)
+#   mergeStateStatus  REST's mergeable_state, upper-cased (CLEAN, DIRTY, ...)
+#   headRefOid, baseRefName
+#   commits           [{oid, committedDate}] for the head commit only
+#   statusCheckRollup check runs (latest per name) and commit statuses as
+#                     CheckRun / StatusContext entries. REST doesn't name the
+#                     workflow, so workflowName is "github-actions" for an
+#                     Actions run, "" for another app's, absent with no app
+#   checks            [{name, state, bucket}] as `gh pr checks` buckets them:
+#                     pass, fail, pending, skipping, cancel. One deliberate
+#                     difference: STARTUP_FAILURE is fail here (gh leaves it
+#                     pending, so a wait would run to its timeout)
+# If the PR reads but its checks or head commit don't, those fields are null
+# and partialError says why: a caller can still act on state and mergeability.
+#
+# threads prints [{isResolved, comments: {totalCount}}], one per review thread.
+# REST has no thread resolution, so it asks GraphQL first, then the cloud
+# session's own route (GET .../pulls/N/ccr/review_threads), which the 403
+# names. Only the cloud proxy serves that route.
+#
+# Exit: 0 read, 1 the PR (or, for threads, both thread sources) unreadable,
+# with gh's first error line on stderr, 64 usage.
+
+usage() { echo "Usage: caliper-gh-pr view|threads <pr>" >&2; exit 64; }
+[[ $# -eq 2 && "$2" =~ ^[0-9]+$ ]] || usage
+CMD="$1" PR="$2"
+ERR_FILE="$(mktemp)"
+trap 'rm -f "$ERR_FILE"' EXIT
+first_err() { head -1 "$ERR_FILE"; }
+
+# {owner}/{repo} are gh's own placeholders, filled from the current repo.
+api() { gh api "$@" 2>"$ERR_FILE"; }
+
+view() {
+  local pull head runs statuses commit partial=""
+  if ! pull="$(api "repos/{owner}/{repo}/pulls/$PR")"; then
+    echo "caliper-gh-pr: cannot read PR $PR: $(first_err)" >&2
+    exit 1
+  fi
+  # Each response is cut to the fields used before it becomes a jq argument: a
+  # long PR body or check output would pass the OS argument-size limit.
+  pull="$(jq -c '{state, merged, mergeable, mergeable_state, head: {sha: .head.sha}, base: {ref: .base.ref}}' <<<"$pull")"
+  head="$(jq -r '.head.sha' <<<"$pull")"
+  # --paginate prints one document per page; jq -s joins them.
+  if runs="$(api --paginate "repos/{owner}/{repo}/commits/$head/check-runs?per_page=100")" \
+     && statuses="$(api --paginate "repos/{owner}/{repo}/commits/$head/status?per_page=100")"; then
+    runs="$(jq -cs '[.[].check_runs[]? | {name, status, conclusion, app: (if .app then {slug: .app.slug} else null end)}]' <<<"$runs")"
+    # Only .statuses: the combined top-level .state is "pending" with none.
+    statuses="$(jq -cs '[.[].statuses[]? | {context, state}]' <<<"$statuses")"
+  else
+    runs=null statuses=null partial="checks: $(first_err)"
+  fi
+  if commit="$(api "repos/{owner}/{repo}/commits/$head")"; then
+    commit="$(jq -c '{commit: {committer: {date: .commit.committer.date}}}' <<<"$commit")"
+  else
+    commit=null partial="${partial:+$partial; }head commit: $(first_err)"
+  fi
+  jq -n --argjson p "$pull" --argjson runs "$runs" --argjson st "$statuses" \
+    --argjson c "$commit" --arg partial "$partial" '
+    def rollup:
+      [($runs[] | {__typename: "CheckRun", name, status: (.status | ascii_upcase),
+          conclusion: (.conclusion // "" | ascii_upcase)}
+        + (if .app == null then {}
+           else {workflowName: (if .app.slug == "github-actions" then "github-actions" else "" end)} end)),
+       ($st[] | {__typename: "StatusContext", context, state: (.state | ascii_upcase)})];
+    # gh pr checks: a completed run is judged by its conclusion, else its status.
+    def bucket:
+      if . == "SUCCESS" then "pass"
+      elif IN("SKIPPED", "NEUTRAL") then "skipping"
+      elif . == "CANCELLED" then "cancel"
+      elif IN("ERROR", "FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE") then "fail"
+      else "pending" end;
+    (if $runs == null then null else rollup end) as $r
+    | {state: (if $p.merged then "MERGED" else ($p.state | ascii_upcase) end),
+       mergeable: ({"true": "MERGEABLE", "false": "CONFLICTING"}[$p.mergeable | tostring] // "UNKNOWN"),
+       mergeStateStatus: ($p.mergeable_state // "unknown" | ascii_upcase),
+       headRefOid: $p.head.sha, baseRefName: $p.base.ref,
+       commits: (if $c == null then null else [{oid: $p.head.sha, committedDate: $c.commit.committer.date}] end),
+       statusCheckRollup: $r,
+       checks: (if $r == null then null else
+         [$r[] | (.state // (if .status == "COMPLETED" then .conclusion else .status end)) as $s
+          | {name: (.name // .context), state: $s, bucket: ($s | bucket)}] end)}
+    + (if $partial == "" then {} else {partialError: $partial} end)'
+}
+
+# shellcheck disable=SC2016  # $owner etc. are GraphQL variables
+THREADS_QUERY='query($owner: String!, $name: String!, $n: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $n) {
+    reviewThreads(first: 100, after: $endCursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { isResolved comments { totalCount } } }
+  } } }'
+
+threads() {
+  local out gql_err
+  if out="$(api graphql --paginate -F owner='{owner}' -F name='{repo}' -F n="$PR" -f query="$THREADS_QUERY")"; then
+    jq -s '[.[].data.repository.pullRequest.reviewThreads.nodes[]?]' <<<"$out"
+    return
+  fi
+  gql_err="$(first_err)"
+  if out="$(api --paginate "repos/{owner}/{repo}/pulls/$PR/ccr/review_threads")"; then
+    jq -s '[.[][] | {isResolved: (.resolved == true), comments: {totalCount: (.comment_ids | length)}}]' <<<"$out"
+    return
+  fi
+  echo "caliper-gh-pr: cannot read review threads of PR $PR: graphql: $gql_err; ccr route: $(first_err)" >&2
+  exit 1
+}
+
+case "$CMD" in
+  view) view ;;
+  threads) threads ;;
+  *) usage ;;
+esac

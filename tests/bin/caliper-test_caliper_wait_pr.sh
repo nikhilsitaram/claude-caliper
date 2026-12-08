@@ -31,17 +31,20 @@ check_match() {
   fi
 }
 
-# Fake gh: `pr view` and `pr checks` each serve line N of their .seq file on
-# their Nth call (the last line repeats once the sequence runs out). NONE is
-# gh's zero-checks error, ERR a generic gh failure, and a "8 " prefix prints
-# the rest but exits 8 (gh's pending code).
+# Fake gh: serves the REST reads caliper-gh-pr makes. Scenarios are written in
+# `gh pr view` / `gh pr checks` terms and translated to REST here, so they run
+# through caliper-gh-pr's real mapping. The PR read and the check-runs read each
+# serve line N of their .seq file on their Nth call (the last line repeats once
+# the sequence runs out). NONE is no check registered, ERR a gh failure.
 mkdir -p "$BASE/bin"
 cat > "$BASE/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE/argv"
-case "$1 $2" in
-  "pr view") kind=view ;;
-  "pr checks") kind=checks ;;
+case "$*" in
+  *check-runs*) kind=checks ;;
+  *"/status"*) echo '{"statuses":[]}'; exit 0 ;;
+  *"/pulls/"*) kind=view ;;
+  *"/commits/"*) echo '{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}}}'; exit 0 ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 99 ;;
 esac
 n=$(( $(cat "$FAKE/$kind.n" 2>/dev/null || echo 0) + 1 ))
@@ -51,9 +54,20 @@ total=$(wc -l < "$FAKE/$kind.seq")
 line="$(sed -n "${n}p" "$FAKE/$kind.seq")"
 case "$line" in
   ERR) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;;
-  NONE) echo "no checks reported on the 'feat' branch" >&2; exit 1 ;;
-  "8 "*) printf '%s\n' "${line#8 }"; exit 8 ;;
-  *) printf '%s\n' "$line" ;;
+  NONE) echo '{"check_runs":[]}' ;;
+  *) if [[ $kind == view ]]; then
+       jq -c '{state: (if .state == "OPEN" then "open" else "closed" end), merged: (.state == "MERGED"),
+               mergeable: {"MERGEABLE": true, "CONFLICTING": false}[.mergeable],
+               mergeable_state: (.mergeStateStatus | ascii_downcase),
+               head: {sha: "abc"}, base: {ref: "main"}}' <<<"$line"
+     else
+       jq -c '{check_runs: [.[] | {name, app: {slug: "github-actions"}} + {
+                 pass: {status: "completed", conclusion: "success"},
+                 fail: {status: "completed", conclusion: "failure"},
+                 cancel: {status: "completed", conclusion: "cancelled"},
+                 skipping: {status: "completed", conclusion: "skipped"},
+                 pending: {status: "in_progress", conclusion: null}}[.bucket]]}' <<<"$line"
+     fi ;;
 esac
 EOF
 # Fake sleep: record the requested interval, return at once.
@@ -91,7 +105,7 @@ run() {
   OUT="$("$SCRIPT" "$@" 2>"$BASE/stderr")" || RC=$?
   ERR="$(cat "$BASE/stderr")"
   POLLS=0 SLEEPS=0
-  [[ ! -f "$FAKE/argv" ]] || POLLS="$(grep -c '^pr view' "$FAKE/argv" || true)"
+  [[ ! -f "$FAKE/argv" ]] || POLLS="$(grep -c '/pulls/' "$FAKE/argv" || true)"
   [[ ! -f "$FAKE/sleeps" ]] || SLEEPS="$(wc -l < "$FAKE/sleeps" | tr -d ' ')"
 }
 
@@ -110,6 +124,9 @@ run 7 --interval-s 0
 check_eq "zero interval -> 64" 64 "$RC"
 run 7 --require-check
 check_eq "--require-check without a name -> 64" 64 "$RC"
+run feat-branch "${T[@]}"
+check_eq "a branch name, not a PR number -> 64 (REST reads PRs by number)" 64 "$RC"
+check_eq "  ...without calling gh" 0 "$([[ -f "$FAKE/argv" ]] && wc -l < "$FAKE/argv" | tr -d ' ' || echo 0)"
 
 echo "=== unreadable PR fails fast ==="
 scenario ERR -- "$(chk test:pass)"
@@ -133,11 +150,11 @@ check_eq "  ...after two polls" 2 "$POLLS"
 check_eq "  ...sleeping the interval between them" 30 "$(cat "$FAKE/sleeps")"
 check_match "  ...progress names the pending checks" "*poll 1/11*2 pending: test, review*" "$ERR"
 
-echo "=== gh exits 8 (pending) with JSON on stdout ==="
-scenario "$OPEN_OK" -- "8 $(chk test:pending)" "$(chk test:pass)"
+echo "=== reads GitHub over REST only ==="
+scenario "$OPEN_OK" -- "$(chk test:pass)"
 run 7 "${T[@]}"
-check_eq "exit-8 output is parsed, not treated as an error -> 0" 0 "$RC"
-check_match "  ...poll 1 saw test pending" "*1 pending: test*" "$ERR"
+check_eq "no GraphQL call (cloud sessions refuse it)" 0 "$(grep -c graphql "$FAKE/argv" || true)"
+check_eq "  ...the PR is read by number" 1 "$(grep -c '^api repos/{owner}/{repo}/pulls/7$' "$FAKE/argv" || true)"
 
 echo "=== failed checks ==="
 scenario "$OPEN_OK" -- "$(chk test:fail deploy:cancel lint:pass review:pending)" "$(chk test:fail deploy:cancel lint:pass review:pass)"
@@ -202,11 +219,11 @@ check_eq "checks registering inside the grace period -> 0" 0 "$RC"
 echo "=== transient gh failures keep polling ==="
 scenario "$OPEN_OK" -- ERR "$(chk test:pass)"
 run 7 "${T[@]}"
-check_eq "gh pr checks failing once mid-wait -> keeps polling -> 0" 0 "$RC"
-check_match "  ...and says so" "*gh pr checks failed*" "$ERR"
+check_eq "checks read failing once mid-wait -> keeps polling -> 0" 0 "$RC"
+check_match "  ...and says so" "*checks read failed*" "$ERR"
 scenario "$OPEN_OK" ERR "$OPEN_OK" -- "$(chk test:pending)" "$(chk test:pending)" "$(chk test:pass)"
 run 7 "${T[@]}"
-check_eq "gh pr view failing after the first poll -> keeps polling -> 0" 0 "$RC"
+check_eq "PR read failing after the first poll -> keeps polling -> 0" 0 "$RC"
 
 echo "=== merged / closed ==="
 scenario "$(pr MERGED UNKNOWN UNKNOWN)" -- "$(chk test:pending)"

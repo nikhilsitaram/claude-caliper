@@ -33,6 +33,7 @@ check "bin/caliper-pull-main exists" test -f "$REPO_ROOT/bin/caliper-pull-main"
 check "bin/caliper-commit-memory exists" test -f "$REPO_ROOT/bin/caliper-commit-memory"
 check "bin/caliper-skew-check exists" test -f "$REPO_ROOT/bin/caliper-skew-check"
 check "bin/caliper-memory-index exists" test -f "$REPO_ROOT/bin/caliper-memory-index"
+check "bin/caliper-gh-pr exists" test -f "$REPO_ROOT/bin/caliper-gh-pr"
 check "bin/validate-plan is executable" test -x "$REPO_ROOT/bin/validate-plan"
 check "bin/caliper-settings is executable" test -x "$REPO_ROOT/bin/caliper-settings"
 check "bin/seed-agent-memory is executable" test -x "$REPO_ROOT/bin/seed-agent-memory"
@@ -50,6 +51,7 @@ check "bin/caliper-pull-main is executable" test -x "$REPO_ROOT/bin/caliper-pull
 check "bin/caliper-commit-memory is executable" test -x "$REPO_ROOT/bin/caliper-commit-memory"
 check "bin/caliper-skew-check is executable" test -x "$REPO_ROOT/bin/caliper-skew-check"
 check "bin/caliper-memory-index is executable" test -x "$REPO_ROOT/bin/caliper-memory-index"
+check "bin/caliper-gh-pr is executable" test -x "$REPO_ROOT/bin/caliper-gh-pr"
 check "retired bin/link-agent-memory is gone" test ! -e "$REPO_ROOT/bin/link-agent-memory"
 check "scripts/ directory does not exist" test ! -d "$REPO_ROOT/scripts"
 check_shebang() {
@@ -74,6 +76,7 @@ check "bin/caliper-pull-main has bash shebang" check_shebang "$REPO_ROOT/bin/cal
 check "bin/caliper-commit-memory has bash shebang" check_shebang "$REPO_ROOT/bin/caliper-commit-memory"
 check "bin/caliper-skew-check has bash shebang" check_shebang "$REPO_ROOT/bin/caliper-skew-check"
 check "bin/caliper-memory-index has bash shebang" check_shebang "$REPO_ROOT/bin/caliper-memory-index"
+check "bin/caliper-gh-pr has bash shebang" check_shebang "$REPO_ROOT/bin/caliper-gh-pr"
 
 echo ""
 echo "Results: $pass passed, $fail failed"

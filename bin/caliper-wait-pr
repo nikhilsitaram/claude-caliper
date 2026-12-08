@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# caliper-wait-pr <pr> [--merged] [--timeout-min N] [--interval-s N]
+# caliper-wait-pr <pr-number> [--merged] [--timeout-min N] [--interval-s N]
 #                      [--min-wait-s N] [--grace-s N] [--require-check NAME]...
 #
 # The CI wait shared by pr-review and pr-merge (gh #314). Hand-rolled gh loops
@@ -39,10 +39,11 @@ set -euo pipefail
 #  64            usage error, or the PR can't be read on the first poll
 # A gh failure after the first poll is retried, not fatal. This is a script,
 # not skill markdown, because the worktree-isolation guard refuses inline
-# polling loops.
+# polling loops. GitHub is read through caliper-gh-pr (REST), since `gh pr
+# view` / `gh pr checks` use GraphQL, which Claude Code cloud sessions refuse.
 
 usage() {
-  echo "Usage: caliper-wait-pr <pr> [--merged] [--timeout-min N] [--interval-s N] [--min-wait-s N] [--grace-s N] [--require-check NAME]..." >&2
+  echo "Usage: caliper-wait-pr <pr-number> [--merged] [--timeout-min N] [--interval-s N] [--min-wait-s N] [--grace-s N] [--require-check NAME]..." >&2
   exit 64
 }
 
@@ -58,7 +59,7 @@ while [[ $# -gt 0 ]]; do
     --merged) MERGED_MODE=true; shift; continue ;;
     --timeout-min|--interval-s|--min-wait-s|--grace-s|--require-check) [[ $# -ge 2 ]] || usage ;;
     -*) usage ;;
-    *) [[ -z "$PR" ]] || usage; PR="$1"; shift; continue ;;
+    *) [[ -z "$PR" && "$1" =~ ^[0-9]+$ ]] || usage; PR="$1"; shift; continue ;;
   esac
   case "$1" in
     --timeout-min) int_arg "$1" "$2"; TIMEOUT_MIN=$2 ;;
@@ -76,6 +77,7 @@ MAX_POLLS=$(( TIMEOUT_MIN * 60 / INTERVAL + 1 ))
 LAST_T=$(( (MAX_POLLS - 1) * INTERVAL ))
 (( MIN_WAIT <= LAST_T )) || MIN_WAIT=$LAST_T  # else green could never return
 HOLD=$(( GRACE > MIN_WAIT ? GRACE : MIN_WAIT ))  # earliest NO_CHECKS
+BIN_DIR="$(dirname "$0")"
 ERR_FILE="$(mktemp)"
 trap 'rm -f "$ERR_FILE"' EXIT
 
@@ -85,12 +87,12 @@ progress() { DETAIL="$1"; echo "poll $poll/$MAX_POLLS (${t}s): $1" >&2; }
 # One poll: exits via finish on a terminal state, else reports progress.
 poll_once() {
   local view state mergeable merge_status checks n pending npending
-  if ! view="$(gh pr view "$PR" --json state,mergeable,mergeStateStatus 2>"$ERR_FILE")"; then
+  if ! view="$("$BIN_DIR/caliper-gh-pr" view "$PR" 2>"$ERR_FILE")"; then
     if (( poll == 1 )); then
-      echo "caliper-wait-pr: cannot read PR $PR: $(head -1 "$ERR_FILE")" >&2
+      echo "caliper-wait-pr: $(head -1 "$ERR_FILE")" >&2
       exit 64
     fi
-    progress "gh pr view failed ($(head -1 "$ERR_FILE")), retrying"
+    progress "PR read failed ($(head -1 "$ERR_FILE")), retrying"
     return
   fi
   state="$(jq -r '.state // ""' <<<"$view" 2>/dev/null)" || state=""
@@ -100,20 +102,16 @@ poll_once() {
     MERGED) finish 5 "MERGED: PR $PR has merged" ;;
     CLOSED) finish 6 "CLOSED: PR $PR was closed without merging" ;;
     OPEN) ;;
-    *) progress "gh pr view returned no state, retrying"; return ;;
+    *) progress "PR read returned no state, retrying"; return ;;  # defensive: caliper-gh-pr fails instead
   esac
   if [[ "$mergeable" == CONFLICTING || "$merge_status" == DIRTY ]]; then
     finish 2 "CONFLICT: PR $PR conflicts with its base (mergeable=$mergeable, mergeStateStatus=$merge_status) — rebase and push; pull_request checks can't start until then"
   fi
 
-  # gh exits non-zero with checks pending or failed, so judge by the output.
-  checks="$(gh pr checks "$PR" --json name,state,bucket 2>"$ERR_FILE")" || true
-  if ! jq -e 'type == "array"' <<<"$checks" >/dev/null 2>&1; then
-    if ! grep -q 'no checks reported' "$ERR_FILE"; then
-      progress "gh pr checks failed ($(head -1 "$ERR_FILE")), retrying"
-      return
-    fi
-    checks='[]'
+  checks="$(jq -c '.checks' <<<"$view")"
+  if [[ "$checks" == null ]]; then
+    progress "checks read failed ($(jq -r '.partialError // "unknown"' <<<"$view")), retrying"
+    return
   fi
   n="$(jq 'length' <<<"$checks")"
   FAILED="$(jq -r '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")' <<<"$checks")"
