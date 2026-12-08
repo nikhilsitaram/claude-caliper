@@ -21,7 +21,7 @@ Identify the PR from argument, current branch (`gh api "repos/{owner}/{repo}/pul
 
 Detect: `BASE_BRANCH` from `gh api repos/{owner}/{repo}/pulls/$PR_NUMBER --jq .base.ref`, `DEFAULT_BRANCH` from `refs/remotes/origin/HEAD` (fallback for BASE_BRANCH), `WORKTREE_PATH` from `git worktree list` matching branch.
 
-If not on PR branch: use existing worktree if found (`cd` into it), otherwise `git fetch origin "+refs/heads/<branch>:refs/remotes/origin/<branch>"` and `git switch --track origin/<branch>` (a fork's PR: `git fetch origin pull/$PR_NUMBER/head:<branch>`; pushing back needs the fork's remote).
+If not on PR branch: use existing worktree if found (`cd` into it), otherwise `git fetch origin "+refs/heads/<branch>:refs/remotes/origin/<branch>"` and `git switch <branch>` (a fork's PR: `git fetch origin pull/$PR_NUMBER/head:<branch>`, then `git switch <branch>`; pushing back needs the fork's remote).
 
 ### Step 2: Mode Selection
 
