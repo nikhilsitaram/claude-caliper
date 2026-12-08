@@ -43,7 +43,7 @@ set -euo pipefail
 # view` / `gh pr checks` use GraphQL, which Claude Code cloud sessions refuse.
 
 usage() {
-  echo "Usage: caliper-wait-pr <pr> [--merged] [--timeout-min N] [--interval-s N] [--min-wait-s N] [--grace-s N] [--require-check NAME]..." >&2
+  echo "Usage: caliper-wait-pr <pr-number> [--merged] [--timeout-min N] [--interval-s N] [--min-wait-s N] [--grace-s N] [--require-check NAME]..." >&2
   exit 64
 }
 
@@ -89,7 +89,7 @@ poll_once() {
   local view state mergeable merge_status checks n pending npending
   if ! view="$("$BIN_DIR/caliper-gh-pr" view "$PR" 2>"$ERR_FILE")"; then
     if (( poll == 1 )); then
-      echo "caliper-wait-pr: cannot read PR $PR: $(head -1 "$ERR_FILE")" >&2
+      echo "caliper-wait-pr: $(head -1 "$ERR_FILE")" >&2
       exit 64
     fi
     progress "PR read failed ($(head -1 "$ERR_FILE")), retrying"
@@ -102,7 +102,7 @@ poll_once() {
     MERGED) finish 5 "MERGED: PR $PR has merged" ;;
     CLOSED) finish 6 "CLOSED: PR $PR was closed without merging" ;;
     OPEN) ;;
-    *) progress "PR read returned no state, retrying"; return ;;
+    *) progress "PR read returned no state, retrying"; return ;;  # defensive: caliper-gh-pr fails instead
   esac
   if [[ "$mergeable" == CONFLICTING || "$merge_status" == DIRTY ]]; then
     finish 2 "CONFLICT: PR $PR conflicts with its base (mergeable=$mergeable, mergeStateStatus=$merge_status) — rebase and push; pull_request checks can't start until then"

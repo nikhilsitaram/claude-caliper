@@ -21,7 +21,9 @@ set -euo pipefail
 #                     workflow, so workflowName is "github-actions" for an
 #                     Actions run, "" for another app's, absent with no app
 #   checks            [{name, state, bucket}] as `gh pr checks` buckets them:
-#                     pass, fail, pending, skipping, cancel
+#                     pass, fail, pending, skipping, cancel. One deliberate
+#                     difference: STARTUP_FAILURE is fail here (gh leaves it
+#                     pending, so a wait would run to its timeout)
 # If the PR reads but its checks or head commit don't, those fields are null
 # and partialError says why: a caller can still act on state and mergeability.
 #

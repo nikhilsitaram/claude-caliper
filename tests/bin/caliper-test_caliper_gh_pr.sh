@@ -105,16 +105,16 @@ reset
 jq -c '.merged = false | .state = "open" | .mergeable = true | .mergeable_state = "clean"' "$FAKE/pull.json" > "$FAKE/p" && mv "$FAKE/p" "$FAKE/pull.json"
 cat > "$FAKE/runs.json" <<'JSON'
 {"check_runs":[{"app":{"slug":"github-actions"},"name":"a","status":"in_progress","conclusion":null},{"app":{"slug":"github-actions"},"name":"b","status":"completed","conclusion":"failure"}]}
-{"check_runs":[{"app":{"slug":"github-actions"},"name":"c","status":"completed","conclusion":"cancelled"},{"app":{"slug":"github-actions"},"name":"d","status":"completed","conclusion":"timed_out"},{"app":{"slug":"github-actions"},"name":"e","status":"completed","conclusion":"skipped"},{"app":null,"name":"f","status":"queued","conclusion":null}]}
+{"check_runs":[{"app":{"slug":"github-actions"},"name":"g","status":"completed","conclusion":"startup_failure"},{"app":{"slug":"github-actions"},"name":"c","status":"completed","conclusion":"cancelled"},{"app":{"slug":"github-actions"},"name":"d","status":"completed","conclusion":"timed_out"},{"app":{"slug":"github-actions"},"name":"e","status":"completed","conclusion":"skipped"},{"app":null,"name":"f","status":"queued","conclusion":null}]}
 JSON
 echo '{"state":"failure","statuses":[{"context":"ci/x","state":"failure"},{"context":"ci/y","state":"pending"},{"context":"ci/z","state":"success"}]}' > "$FAKE/status.json"
 run view 7
 check_eq "open PR" OPEN "$(j .state)"
 check_eq "mergeable true -> MERGEABLE" MERGEABLE "$(j .mergeable)"
 check_eq "clean -> CLEAN" CLEAN "$(j .mergeStateStatus)"
-check_eq "both check-run pages and the statuses are read" 9 "$(j '.checks | length')"
+check_eq "both check-run pages and the statuses are read" 10 "$(j '.checks | length')"
 check_eq "buckets" \
-  "a:pending,b:fail,c:cancel,ci/x:fail,ci/y:pending,ci/z:pass,d:fail,e:skipping,f:pending" \
+  "a:pending,b:fail,c:cancel,ci/x:fail,ci/y:pending,ci/z:pass,d:fail,e:skipping,f:pending,g:fail" \
   "$(j '[.checks[] | "\(.name):\(.bucket)"] | sort | join(",")')"
 check_eq "a run with no app has no workflowName (so it still blocks)" false \
   "$(j '.statusCheckRollup[] | select(.name == "f") | has("workflowName")')"
@@ -123,6 +123,10 @@ check_eq "statuses become StatusContexts" "ci/x:FAILURE,ci/y:PENDING,ci/z:SUCCES
 jq -c '.mergeable = false | .mergeable_state = "dirty"' "$FAKE/pull.json" > "$FAKE/p" && mv "$FAKE/p" "$FAKE/pull.json"
 run view 7
 check_eq "mergeable false -> CONFLICTING" "CONFLICTING DIRTY" "$(j '"\(.mergeable) \(.mergeStateStatus)"')"
+jq -c '.mergeable_state = null' "$FAKE/pull.json" > "$FAKE/p" && mv "$FAKE/p" "$FAKE/pull.json"
+run view 7
+check_eq "null mergeable_state -> UNKNOWN" "0 UNKNOWN" "$RC $(j .mergeStateStatus)"
+check_eq "statuses are read paginated" yes "$(yes_no grep -q '^api --paginate .*/status' "$FAKE/argv")"
 jq -c '.merged = false' "$FAKE/pull.json" > "$FAKE/p" && mv "$FAKE/p" "$FAKE/pull.json"
 echo '{"check_runs":[]}' > "$FAKE/runs.json"; echo '{"statuses":[]}' > "$FAKE/status.json"
 run view 7

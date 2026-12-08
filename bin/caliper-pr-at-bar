@@ -66,10 +66,9 @@ VIEW="$("$BIN_DIR/caliper-gh-pr" view "$PR")" || fail_read "PR"
   || fail_read "$(jq -r '.partialError' <<<"$VIEW")"
 THREADS="$("$BIN_DIR/caliper-gh-pr" threads "$PR")" || fail_read "review threads"
 
-# {owner}/{repo} are gh's own placeholders, filled from the current repo.
-
 HEAD="$(jq -r '.headRefOid' <<<"$VIEW")"
 BASE="$(jq -r '.baseRefName' <<<"$VIEW")"
+# {owner}/{repo} are gh's own placeholders, filled from the current repo.
 BEHIND="$(gh api "repos/{owner}/{repo}/compare/${BASE}...${HEAD}" --jq '.behind_by')" \
   || fail_read "compare with base"
 

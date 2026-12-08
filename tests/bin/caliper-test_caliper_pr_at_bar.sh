@@ -48,6 +48,8 @@ if [[ -n "${FAKE_CLOUD:-}" ]]; then
   esac
 fi
 [[ "$*" != *"commits/$HEAD_SHA/check-runs"* || -z "${FAKE_RUNS_FAIL:-}" ]] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+[[ "$*" != *"commits/$HEAD_SHA/status"* || -z "${FAKE_STATUS_FAIL:-}" ]] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+[[ "$*" != *"commits/$HEAD_SHA" || -z "${FAKE_COMMIT_FAIL:-}" ]] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
 case "$*" in
   "api graphql"*) cat "$FAKE/threads.json" ;;
   *compare*) cat "$FAKE/behind" ;;
@@ -268,6 +270,11 @@ check_eq "  ...names both thread errors" yes "$(yes_no grep -q 'graphql:.*ccr ro
 reset; FAKE_RUNS_FAIL=1 run 42
 check_eq "head checks unreadable -> exit 64, not a guess" 64 "$RC"
 check_eq "  ...says it was the checks" yes "$(yes_no grep -q 'could not read PR #42 (checks: HTTP 502' <<<"$ERR")"
+reset; FAKE_STATUS_FAIL=1 run 42
+check_eq "head statuses unreadable -> exit 64" 64 "$RC"
+reset; FAKE_COMMIT_FAIL=1 run 42
+check_eq "head commit unreadable -> exit 64" 64 "$RC"
+check_eq "  ...says it was the head commit" yes "$(yes_no grep -q 'head commit: HTTP 502' <<<"$ERR")"
 
 # --- mergeable / state / behind ---
 reset; view OPEN CONFLICTING "$GREEN" "$NOW_ISO"

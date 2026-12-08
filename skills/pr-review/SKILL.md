@@ -17,11 +17,11 @@ Dispatch PR review, address feedback, and comment on the PR.
 
 Read GitHub through `gh api` (REST) throughout this skill, not `gh pr view` / `gh pr checks` / `gh pr comment`: those use GraphQL, which Claude Code cloud sessions refuse with HTTP 403.
 
-Identify the PR from argument, current branch (`gh api "repos/{owner}/{repo}/pulls?head={owner}:<branch>&state=open"`), or the open PRs (`gh api "repos/{owner}/{repo}/pulls?state=open"`) whose `.user.login` is you. If multiple candidates, ask the user. Store PR number, branch, URL.
+Identify the PR from argument, current branch (`gh api "repos/{owner}/{repo}/pulls?head={owner}:{branch}&state=open"`: keep `{branch}` a placeholder, since gh also expands `:owner`/`:repo`/`:branch` inside a literal branch name), or the open PRs (`gh api --paginate "repos/{owner}/{repo}/pulls?state=open&per_page=100"`) whose `.user.login` is you. If multiple candidates, ask the user. Store PR number, branch, URL.
 
 Detect: `BASE_BRANCH` from `gh api repos/{owner}/{repo}/pulls/$PR_NUMBER --jq .base.ref`, `DEFAULT_BRANCH` from `refs/remotes/origin/HEAD` (fallback for BASE_BRANCH), `WORKTREE_PATH` from `git worktree list` matching branch.
 
-If not on PR branch: use existing worktree if found (`cd` into it), otherwise `git fetch origin <branch>` and `git switch <branch>` (a fork's PR: `gh pr checkout`, which needs GraphQL).
+If not on PR branch: use existing worktree if found (`cd` into it), otherwise `git fetch origin "+refs/heads/<branch>:refs/remotes/origin/<branch>"` and `git switch --track origin/<branch>` (a fork's PR: `git fetch origin pull/$PR_NUMBER/head:<branch>`; pushing back needs the fork's remote).
 
 ### Step 2: Mode Selection
 
