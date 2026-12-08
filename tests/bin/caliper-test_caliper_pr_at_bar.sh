@@ -2,8 +2,11 @@
 set -euo pipefail
 
 # Tests for bin/caliper-pr-at-bar (gh #319). A fake gh serves fixture JSON for
-# the reads the script makes:
-#   gh pr view                              state, head, checks, commits
+# the reads the script makes (through caliper-gh-pr for the PR's own reads):
+#   gh api .../pulls/<n>, .../commits/<head>/{check-runs,status}, .../commits/<head>
+#                                           state, head, checks, commits: the
+#                                           fixture is written in `gh pr view`
+#                                           terms and translated to REST here
 #   gh api graphql                          review threads (one doc per page)
 #   gh api .../compare/...                  behind_by
 #   gh api .../commits/<base>/check-runs    base check runs (broken-CI valve)
@@ -34,11 +37,34 @@ mkdir -p "$BASE/bin"
 cat > "$BASE/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE/argv"
+HEAD_SHA="1111111111111111111111111111111111111111"
 [[ -z "${FAKE_GH_FAIL:-}" ]] || { echo "HTTP 502" >&2; exit 1; }
+# Claude Code cloud sessions: GraphQL refused, threads served by the CCR route.
+if [[ -n "${FAKE_CLOUD:-}" ]]; then
+  case "$*" in
+    "api graphql"*) echo "gh: GitHub GraphQL is not available from Claude Code sessions (HTTP 403)" >&2; exit 1 ;;
+    *ccr/review_threads*) [[ -f "$FAKE/ccr.json" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+      cat "$FAKE/ccr.json"; exit 0 ;;
+  esac
+fi
+[[ "$*" != *"commits/$HEAD_SHA/check-runs"* || -z "${FAKE_RUNS_FAIL:-}" ]] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
 case "$*" in
-  "pr view"*) cat "$FAKE/view.json" ;;
   "api graphql"*) cat "$FAKE/threads.json" ;;
   *compare*) cat "$FAKE/behind" ;;
+  *"commits/$HEAD_SHA/check-runs"*)  # workflowName absent -> no app; "" -> a non-Actions app
+    jq -c '{check_runs: [.statusCheckRollup[] | select(.__typename == "CheckRun")
+      | {name, status: (.status | ascii_downcase),
+         conclusion: (if .conclusion == "" or .conclusion == null then null else (.conclusion | ascii_downcase) end),
+         app: (if has("workflowName") | not then null
+               elif .workflowName == "" then {slug: "some-app"} else {slug: "github-actions"} end)}]}' "$FAKE/view.json" ;;
+  *"commits/$HEAD_SHA/status"*)
+    jq -c '{statuses: [.statusCheckRollup[] | select(.__typename == "StatusContext")
+      | {context, state: (.state | ascii_downcase)}]}' "$FAKE/view.json" ;;
+  *"commits/$HEAD_SHA") jq -c '{commit: {committer: {date: (.commits | last | .committedDate)}}}' "$FAKE/view.json" ;;
+  *"/pulls/"*)
+    jq -c '{state: (if .state == "OPEN" then "open" else "closed" end), merged: (.state == "MERGED"),
+      mergeable: {"MERGEABLE": true, "CONFLICTING": false}[.mergeable], mergeable_state: "clean",
+      head: {sha: .headRefOid}, base: {ref: .baseRefName}}' "$FAKE/view.json" ;;
   *check-runs*) cat "$FAKE/base_runs.json" ;;
   */status*) cat "$FAKE/base_status.json" ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 99 ;;
@@ -119,7 +145,7 @@ check_eq "at bar: head reported" "$HEAD_SHA" "$(j .head)"
 check_eq "at bar: pr number reported" 42 "$(j .pr)"
 check_eq "at bar: graphql asks for PR 42" yes "$(yes_no grep -q 'api graphql.*n=42' "$FAKE/argv")"
 check_eq "at bar: compare is base...head" yes "$(yes_no grep -q "compare/main...$HEAD_SHA" "$FAKE/argv")"
-check_eq "green PR: base checks are not read" no "$(yes_no grep -q 'check-runs' "$FAKE/argv")"
+check_eq "green PR: base checks are not read" no "$(yes_no grep -q 'commits/main/check-runs' "$FAKE/argv")"
 
 # --- checks ---
 reset; view OPEN MERGEABLE "$(checks "test:COMPLETED:FAILURE" "lint:COMPLETED:SUCCESS")" "$NOW_ISO"
@@ -197,7 +223,7 @@ check_eq "cancelled bot check (non-Actions app) doesn't block" 0 "$RC"
 check_eq "cancelled bot check is listed" "CodeRabbit" "$(j '.checks.cancelled_bot_names | join(",")')"
 check_eq "cancelled bot check isn't counted as passed" "1/2" "$(j '"\(.checks.passed)/\(.checks.total)"')"
 check_eq "cancelled bot check: stderr names it" yes "$(yes_no grep -q 'cancelled bot checks waived: CodeRabbit' <<<"$ERR")"
-check_eq "cancelled bot check: base checks not read for it" no "$(yes_no grep -q 'check-runs' "$FAKE/argv")"
+check_eq "cancelled bot check: base checks not read for it" no "$(yes_no grep -q 'commits/main/check-runs' "$FAKE/argv")"
 
 reset; view OPEN MERGEABLE "$(checks "test:COMPLETED:CANCELLED:CI")" "$NOW_ISO"
 run 42
@@ -228,6 +254,20 @@ cat "$BASE/p1" "$FAKE/threads.json" > "$BASE/p12"; mv "$BASE/p12" "$FAKE/threads
 run 42
 check_eq "paginated threads: an unanswered thread on page 2 fails the bar" "1/2" "$(j '"\(.threads.answered)/\(.threads.total)"')"
 check_eq "graphql call paginates" yes "$(yes_no grep -q 'api graphql --paginate' "$FAKE/argv")"
+
+# --- Claude Code cloud sessions (GraphQL refused) ---
+reset; echo '[{"comment_ids":[1],"resolved":true},{"comment_ids":[2,3],"resolved":false},{"comment_ids":[4],"resolved":false}]' > "$FAKE/ccr.json"
+FAKE_CLOUD=1 run 42
+check_eq "cloud: threads read from the CCR route" yes "$(yes_no grep -q 'pulls/42/ccr/review_threads' "$FAKE/argv")"
+check_eq "cloud: same answered rule (resolved, or a reply)" "2/3 false" "$(j '"\(.threads.answered)/\(.threads.total) \(.threads.ok)"')"
+check_eq "cloud: the other criteria still read" "true true true" "$(j '"\(.checks.ok) \(.mergeable.ok) \(.state.ok)"')"
+check_eq "cloud: no GraphQL call besides the threads attempt" 1 "$(grep -c graphql "$FAKE/argv")"
+reset; FAKE_CLOUD=1 run 42
+check_eq "cloud: no thread source readable -> exit 64" 64 "$RC"
+check_eq "  ...names both thread errors" yes "$(yes_no grep -q 'graphql:.*ccr route:' <<<"$ERR")"
+reset; FAKE_RUNS_FAIL=1 run 42
+check_eq "head checks unreadable -> exit 64, not a guess" 64 "$RC"
+check_eq "  ...says it was the checks" yes "$(yes_no grep -q 'could not read PR #42 (checks: HTTP 502' <<<"$ERR")"
 
 # --- mergeable / state / behind ---
 reset; view OPEN CONFLICTING "$GREEN" "$NOW_ISO"

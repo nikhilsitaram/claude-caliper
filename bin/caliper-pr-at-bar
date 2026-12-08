@@ -57,22 +57,16 @@ done
 
 fail_read() { echo "caliper-pr-at-bar: could not read PR #$PR ($1)" >&2; exit 64; }
 
-VIEW="$(gh pr view "$PR" --json state,headRefOid,baseRefName,mergeable,statusCheckRollup,commits)" \
-  || fail_read "gh pr view"
+# PR state, checks and review threads come from caliper-gh-pr, which reads them
+# over REST (plus the threads' GraphQL-or-cloud-route fallback): `gh pr view`
+# uses GraphQL, which Claude Code cloud sessions refuse.
+BIN_DIR="$(dirname "$0")"
+VIEW="$("$BIN_DIR/caliper-gh-pr" view "$PR")" || fail_read "PR"
+[[ "$(jq -r '.statusCheckRollup != null and .commits != null' <<<"$VIEW")" == true ]] \
+  || fail_read "$(jq -r '.partialError' <<<"$VIEW")"
+THREADS="$("$BIN_DIR/caliper-gh-pr" threads "$PR")" || fail_read "review threads"
 
 # {owner}/{repo} are gh's own placeholders, filled from the current repo.
-# shellcheck disable=SC2016  # $owner etc. are GraphQL variables
-THREADS_QUERY='query($owner: String!, $name: String!, $n: Int!, $endCursor: String) {
-  repository(owner: $owner, name: $name) { pullRequest(number: $n) {
-    reviewThreads(first: 100, after: $endCursor) {
-      pageInfo { hasNextPage endCursor }
-      nodes { isResolved comments { totalCount } } }
-  } } }'
-# --paginate follows endCursor and prints one JSON document per page; jq -s
-# flattens them, so an unanswered thread past the first 100 still counts.
-THREADS="$(gh api graphql --paginate -F owner='{owner}' -F name='{repo}' -F n="$PR" -f query="$THREADS_QUERY" \
-  | jq -s '[.[].data.repository.pullRequest.reviewThreads.nodes[]?]')" \
-  || fail_read "review threads"
 
 HEAD="$(jq -r '.headRefOid' <<<"$VIEW")"
 BASE="$(jq -r '.baseRefName' <<<"$VIEW")"
