@@ -1,16 +1,10 @@
 #!/usr/bin/env bash
 # Tests for skills/queue/scripts/compute-fire.sh
-# macOS/BSD only (uses `date -r <epoch>`); skips on GNU date (e.g. Linux CI).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HELPER="$REPO_ROOT/skills/queue/scripts/compute-fire.sh"
-
-# Skip gracefully where `date -r <epoch>` isn't BSD semantics.
-if ! date -r 0 >/dev/null 2>&1; then
-  echo "SKIP: compute-fire.sh requires BSD date (-r epoch); not available here."
-  exit 0
-fi
+. "$REPO_ROOT/skills/queue/scripts/date-compat.sh"   # epoch_fmt (GNU/BSD date)
 
 pass=0; fail=0
 STATE="$(mktemp)"; trap 'rm -f "$STATE"' EXIT
@@ -34,7 +28,7 @@ assert() {
   else echo "FAIL: $desc"; echo "  STDOUT: $STDOUT"; echo "  STDERR: $STDERR"; echo "  RC: $RC"; fail=$((fail+1)); fi
 }
 field() { echo "$STDOUT" | sed -n "s/^$1=//p"; }            # value of a KEY=
-lmin()  { echo $(( 10#$(date -r "$1" +%M) )); }             # local minute of an epoch
+lmin()  { echo $(( 10#$(epoch_fmt "$1" +%M) )); }             # local minute of an epoch
 mkstate() { printf '%s' "$1" > "$STATE"; }
 
 # --- reset mode: basic ---

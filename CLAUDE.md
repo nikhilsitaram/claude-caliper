@@ -62,7 +62,7 @@ Bare bin names resolve through the PATH the session started with, which can lag 
 
 ### Platform-specific & externally-wired skills
 
-`queue` and `usage-guard` use BSD `date` (`date -r <epoch>`, `date -j -f`) and are **macOS-only** — `date -r` reads a file mtime on GNU/Linux. Their tests guard with `date -r 0 >/dev/null 2>&1` and print `SKIP` rather than fail, so they are intentionally **not** wired into the Linux CI job; run them on macOS. They also depend on a statusline tap (`skills/queue/scripts/statusline-wrapper.sh`) the user must wire into `statusLine` themselves — a plugin can't auto-edit user settings. When a skill needs that kind of out-of-band setup, document it in the skill's `README.md` and gate the dependent path behind a clear error, as `queue` does.
+`queue` and `usage-guard` convert epochs through `skills/queue/scripts/date-compat.sh`, which handles GNU and BSD `date`; use it rather than the BSD-only `date -r`/`-j`/`-v`. They depend on a statusline tap (`skills/queue/scripts/statusline-wrapper.sh`) the user must wire into `statusLine` themselves — a plugin can't auto-edit user settings. When a skill needs that kind of out-of-band setup, document it in the skill's `README.md` and gate the dependent path behind a clear error, as `queue` does.
 
 `coordinate` builds on `handoff` (macOS + iTerm2) and gates pane spawns on usage-guard's `check-usage.sh`. Without the statusline tap it runs ungated and says so, rather than failing.
 

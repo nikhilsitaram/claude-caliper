@@ -58,6 +58,23 @@ jobs:
             bash "$t"
           done
 
+      - name: Queue tests
+        # Glob so new tests/queue/caliper-test_*.sh auto-enroll. date-compat.sh
+        # covers GNU and BSD date, so they run on Linux too.
+        run: |
+          for t in tests/queue/caliper-test_*.sh; do
+            echo "== $t =="
+            bash "$t"
+          done
+
+      - name: Usage-guard tests
+        # Glob so new tests/usage-guard/caliper-test_*.sh auto-enroll.
+        run: |
+          for t in tests/usage-guard/caliper-test_*.sh; do
+            echo "== $t =="
+            bash "$t"
+          done
+
       - name: CI script tests
         # Glob so new tests/ci/caliper-test_*.sh auto-enroll.
         run: |

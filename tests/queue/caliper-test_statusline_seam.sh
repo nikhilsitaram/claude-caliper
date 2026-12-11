@@ -5,20 +5,13 @@
 # this one feeds a representative Claude Code statusline JSON blob through the
 # real wrapper and then runs both consumers against the file it actually wrote,
 # so the producer/consumer JSON shape is verified end-to-end (not mocked).
-#
-# macOS/BSD only: the consumers use `date -r <epoch>`; skips on GNU date.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WRAPPER="$REPO_ROOT/skills/queue/scripts/statusline-wrapper.sh"
 COMPUTE_FIRE="$REPO_ROOT/skills/queue/scripts/compute-fire.sh"
 CHECK_USAGE="$REPO_ROOT/skills/usage-guard/scripts/check-usage.sh"
-
-# The consumers require BSD `date -r <epoch>`; skip the whole seam if absent.
-if ! date -r 0 >/dev/null 2>&1; then
-  echo "SKIP: state-file seam test requires BSD date (-r epoch); not available here."
-  exit 0
-fi
+. "$REPO_ROOT/skills/queue/scripts/date-compat.sh"   # epoch_fmt (GNU/BSD date)
 
 pass=0; fail=0
 STATE="$(mktemp)"; rm -f "$STATE"            # start with NO file; wrapper creates it
@@ -196,7 +189,7 @@ assert "stale 7d render is skipped (resets_at unchanged)"  "jq -e '.seven_day.re
 # --- Built-in render path (no external statusline tool installed) ---
 # Works standalone: the wrapper renders its own line and still taps the state.
 tmpdir="$(mktemp -d)"; trap 'rm -f "$STATE"; rm -rf "$tmpdir"' EXIT   # non-git dir
-exp_hm="$(date -r "$future" +%H:%M)"
+exp_hm="$(epoch_fmt "$future" +%H:%M)"
 render "{\"rate_limits\":{\"five_hour\":{\"resets_at\":$future,\"used_percentage\":40.5}},\"model\":{\"display_name\":\"Opus 4.8\"},\"workspace\":{\"current_dir\":\"$tmpdir\"}}"
 assert "built-in: still taps state file"        '[[ -f "$STATE" ]]'
 assert "built-in: shows dir basename"           '[[ "$OUT" == *"${tmpdir##*/}"* ]]'

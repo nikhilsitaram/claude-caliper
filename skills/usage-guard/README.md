@@ -29,7 +29,6 @@ absent one, it falls back to the freshest per-session file with a numeric value
 session's number. It exits `0` (under) / `10` (at/over) / `1|2` (no data) / `64`
 (bad flag), and prints the `STATE_FILE=` it read (on errors too).
 Honors `QUEUE_STATE_DIR` (and `QUEUE_STATE_FILE` to pin a single legacy file).
-macOS/BSD only.
 
 ## How the stop works (honest limits)
 
