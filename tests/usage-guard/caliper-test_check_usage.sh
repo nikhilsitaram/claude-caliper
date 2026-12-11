@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
 # Tests for skills/usage-guard/scripts/check-usage.sh
-# macOS/BSD only (uses `date -r <epoch>`); skips on GNU date (e.g. Linux CI).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HELPER="$REPO_ROOT/skills/usage-guard/scripts/check-usage.sh"
-
-if ! date -r 0 >/dev/null 2>&1; then
-  echo "SKIP: check-usage.sh requires BSD date (-r epoch); not available here."
-  exit 0
-fi
 
 pass=0; fail=0
 STATE="$(mktemp)"; trap 'rm -f "$STATE"' EXIT

@@ -9,7 +9,6 @@
 #
 # Every run sets HOME to a temp dir and sets or unsets CLAUDE_CONFIG_DIR
 # explicitly, so the real ~/.claude* dirs are never touched.
-# macOS/BSD only (consumers use `date -r`); skips on GNU date.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -18,11 +17,6 @@ COMPUTE_FIRE="$REPO_ROOT/skills/queue/scripts/compute-fire.sh"
 CHECK_USAGE="$REPO_ROOT/skills/usage-guard/scripts/check-usage.sh"
 MARKER_SH="$REPO_ROOT/skills/usage-guard/scripts/guard-marker.sh"
 STOPFAIL_SH="$REPO_ROOT/skills/usage-guard/scripts/stopfailure-resume.sh"
-
-if ! date -r 0 >/dev/null 2>&1; then
-  echo "SKIP: config-dir test requires BSD date (-r epoch); not available here."
-  exit 0
-fi
 
 pass=0; fail=0
 ROOT="$(mktemp -d)"

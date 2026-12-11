@@ -17,7 +17,7 @@ QUEUED PAYLOAD.
 > `./skills/queue/scripts/statusline-wrapper.sh` must be wired in as your
 > `statusLine` command so it can capture the 5-hour reset time to the state
 > file — see this skill's `README.md`. Without it, reset-mode has no data, but
-> explicit `<when>` targets still work. (macOS/BSD `date` only.)
+> explicit `<when>` targets still work.
 
 ## Resolve the fire time
 
@@ -41,8 +41,9 @@ cron fires in the machine's local timezone, so no conversion is needed; let
      wall-clock in the machine's local zone (don't hand-apply a Central offset).
   2. Compute the target epoch. A bare clock time means the next occurrence —
      today if still future, else tomorrow.
-  3. **Always confirm before scheduling:** run `date -r <epoch>` and check the
-     printed wall-clock matches what the user meant. Don't skip this.
+  3. **Always confirm before scheduling:** run `date -r <epoch>` (macOS) or
+     `date -d @<epoch>` (Linux) and check the printed wall-clock matches what
+     the user meant. Don't skip this.
   4. Run: `./skills/queue/scripts/compute-fire.sh --epoch <epoch>`
 
   Cron is **minute-granular** — sub-minute durations ("in 30s") can't be honored

@@ -25,7 +25,6 @@
 #                      keying (unset by default; back-compat / tests).
 #   QUEUE_STATUSLINE   external statusline command to forward stdin to; unset
 #                      renders the built-in line.
-# macOS/BSD `date` only (the built-in line uses `date -r <epoch>`).
 set -u
 
 input="$(cat)"
@@ -146,7 +145,14 @@ else
     # on every statusline refresh). `used` is guaranteed well-formed above, so
     # stripping the fraction floors it for a non-negative percentage.
     seg="5h ${used%%.*}%"
-    [ -n "$resets_at" ] && seg="$seg (resets $(date -r "$resets_at" +%H:%M))"
+    if [ -n "$resets_at" ]; then
+      # Epoch -> local HH:MM. Only BSD date has -j; it takes -r N, the others
+      # -d @N. Inlined rather than sourced from date-compat.sh because users
+      # copy this wrapper out of the plugin.
+      if date -j +%s >/dev/null 2>&1; then hm="$(date -r "$resets_at" +%H:%M)"
+      else hm="$(date -d "@$resets_at" +%H:%M)"; fi
+      seg="$seg (resets $hm)"
+    fi
     line="${line:+$line · }$seg"
   fi
   printf '%s\n' "$line"

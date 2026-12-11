@@ -6,20 +6,13 @@
 # (check-usage.sh, compute-fire.sh) against a temp QUEUE_STATE_DIR, with NO
 # QUEUE_STATE_FILE set (that would pin legacy single-file mode). The producer
 # keys on the payload's `session_id`; the consumers key on $CLAUDE_CODE_SESSION_ID.
-#
-# macOS/BSD only: consumers use `date -r`; the prune case uses `date -v`. Skips
-# gracefully on GNU date (Linux CI).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WRAPPER="$REPO_ROOT/skills/queue/scripts/statusline-wrapper.sh"
 COMPUTE_FIRE="$REPO_ROOT/skills/queue/scripts/compute-fire.sh"
 CHECK_USAGE="$REPO_ROOT/skills/usage-guard/scripts/check-usage.sh"
-
-if ! date -r 0 >/dev/null 2>&1; then
-  echo "SKIP: state-selection test requires BSD date (-r epoch / -v); not available here."
-  exit 0
-fi
+. "$REPO_ROOT/skills/queue/scripts/date-compat.sh"   # epoch_fmt (GNU/BSD date)
 
 pass=0; fail=0
 DIR="$(mktemp -d)"
@@ -129,13 +122,13 @@ assert "no state anywhere -> exit 1" '[[ $RC -eq 1 ]]'
 # --- Prune: per-session files untouched >24h are dropped on the next write ---
 mkdir -p "$DIR/state.d"
 printf '{}' > "$DIR/state.d/sess-stale.json"
-touch -t "$(date -v-2d +%Y%m%d%H%M)" "$DIR/state.d/sess-stale.json"
+touch -t "$(epoch_fmt $(( now - 2*86400 )) +%Y%m%d%H%M)" "$DIR/state.d/sess-stale.json"
 produce "$ours_blob"
 assert "stale (>24h) per-session file pruned"     '[[ ! -f "$DIR/state.d/sess-stale.json" ]]'
 assert "fresh own file kept after prune"          '[[ -f "$DIR/state.d/sess-ours.json" ]]'
 # The active session's OWN file must never be pruned — even if it is >24h old AND
 # this render carries no window to rewrite it (else good data drops to fallback).
-touch -t "$(date -v-2d +%Y%m%d%H%M)" "$DIR/state.d/sess-ours.json"
+touch -t "$(epoch_fmt $(( now - 2*86400 )) +%Y%m%d%H%M)" "$DIR/state.d/sess-ours.json"
 produce '{"session_id":"sess-ours"}'
 assert "own file survives prune when >24h old and render has no window" '[[ -f "$DIR/state.d/sess-ours.json" ]]'
 

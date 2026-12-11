@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # check-usage.sh [--window 5h|7d] [threshold]   (window default 5h, threshold 99)
-# macOS/BSD only: uses `date -r <epoch>`.
 #
 # Reports the current Claude usage-window consumption by reading the queue
 # skill's state file — refreshed (~every 10s) by statusline-wrapper.sh, which
@@ -31,8 +30,11 @@
 # can't poison this one — see resolve-state.sh.
 set -u
 
+QUEUE_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../../queue/scripts" && pwd)"
 # shellcheck source=../../queue/scripts/resolve-state.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../../queue/scripts" && pwd)/resolve-state.sh"
+. "$QUEUE_SCRIPTS/resolve-state.sh"
+# shellcheck source=../../queue/scripts/date-compat.sh
+. "$QUEUE_SCRIPTS/date-compat.sh"
 STALE_SEC=90            # statusline refreshes ~every 10s; >90s ⇒ likely not rendering
 PAST_GRACE_SEC=120      # allow a window's resets_at to sit slightly in the past
                         # (clock skew + the ~90s reset lag) before calling it stale
@@ -100,7 +102,7 @@ age=$(( now - captured ))
 # payload is old). Treat a past resets_at (beyond PAST_GRACE_SEC) as data-unavailable
 # → exit 2, so callers retry instead of trusting a false OVER on a dead window.
 if [ -n "$resets_at" ] && [ "$resets_at" -lt $(( now - PAST_GRACE_SEC )) ]; then
-  state_die 2 "the $WINDOW window's resets_at ($(date -r "$resets_at" '+%Y-%m-%d %H:%M %Z')) is in the past — its used_percentage describes an already-reset window (a stale render). Retry in ~5s for a fresh render."
+  state_die 2 "the $WINDOW window's resets_at ($(epoch_fmt "$resets_at" '+%Y-%m-%d %H:%M %Z')) is in the past — its used_percentage describes an already-reset window (a stale render). Retry in ~5s for a fresh render."
 fi
 
 # Display value rounded to 1 decimal (statusline can carry float noise like
@@ -119,7 +121,7 @@ echo "STATE_FILE=$STATE_FILE"
 echo "CAPTURED_AGE_SEC=$age"
 if [ "$age" -gt "$STALE_SEC" ]; then echo "STALE=yes"; else echo "STALE=no"; fi
 if [ -n "$resets_at" ]; then
-  echo "RESETS_AT_HUMAN=$(date -r "$resets_at" '+%Y-%m-%d %H:%M %Z')"
+  echo "RESETS_AT_HUMAN=$(epoch_fmt "$resets_at" '+%Y-%m-%d %H:%M %Z')"
   echo "RESETS_IN_MIN=$(( (resets_at - now) / 60 ))"
 fi
 

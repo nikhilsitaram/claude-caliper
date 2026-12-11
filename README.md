@@ -188,7 +188,7 @@ These skills chain automatically. You trigger the first one by describing what t
 
 ### Usage-window scheduling
 
-Defer or pace work around Claude's 5-hour usage window. **macOS-only**, and reset-mode needs a one-time statusline setup — see [queue/README](skills/queue/README.md).
+Defer or pace work around Claude's 5-hour usage window. Reset-mode needs a one-time statusline setup — see [queue/README](skills/queue/README.md).
 
 | Skill | Trigger | What it does |
 |-------|---------|-------------|

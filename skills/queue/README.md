@@ -123,7 +123,6 @@ first API response of a session.
 
 ## Notes & limits
 
-- **macOS/BSD only** — the scripts use `date -r <epoch>` / `date -j -f`.
 - **Session-only by default** — `CronCreate` jobs live in memory and die when
   Claude exits (pass `durable: true` to persist). They fire only while the REPL
   is idle.
@@ -136,6 +135,7 @@ first API response of a session.
 - `SKILL.md` — model-facing instructions.
 - `scripts/compute-fire.sh` — resolves reset time (or an explicit epoch) into a one-shot cron expression.
 - `scripts/statusline-wrapper.sh` — the statusline tap.
+- `scripts/date-compat.sh` — epoch/local-time helpers for GNU and BSD `date`.
 
 Tests: `tests/queue/caliper-test_compute_fire.sh` (compute-fire unit tests),
 `tests/queue/caliper-test_statusline_seam.sh` (end-to-end: wrapper → state file →
