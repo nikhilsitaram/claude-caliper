@@ -212,6 +212,8 @@ title "$U10" twice-pane-000a > "$proj/$U10.jsonl"; cp "$proj/$U10.jsonl" "$proj-
 cp "$proj/$U1.jsonl" "$proj/yahoo copy.jsonl"; cp "$proj/$U1.jsonl" "$proj/x;echo hi.jsonl"
 U11="bbbbbbbb-0000-4000-8000-00000000000b"   # named like the script itself
 title "$U11" spawn-pane.sh-abcd > "$proj/$U11.jsonl"
+U12="cccccccc-0000-4000-8000-00000000000c"
+title "$U12" spawn-pane.sh > "$proj/$U12.jsonl"
 # A subagent transcript under a session dir must not count as a session.
 mkdir -p "$proj/$U1/subagents"; title "$U1" yahoo-pane-5c79 > "$proj/$U1/subagents/agent-x.jsonl"
 
@@ -227,6 +229,13 @@ assert "resume LAUNCH_CMD resumes the id under the old name with accept settings
 # The pane's fresh shell doesn't inherit the caller's env: carry the config dir over.
 assert "resume LAUNCH_CMD carries the CLAUDE_CONFIG_DIR it resolved in" \
   '[[ "$(field LAUNCH_CMD)" == *"&& CLAUDE_CONFIG_DIR=$(printf %q "$cfg") claude --resume "* ]]'
+# A relative CLAUDE_CONFIG_DIR is resolved against the caller's dir, not the
+# pane's cwd it cds into first.
+pushd "$(dirname "$cfg")" >/dev/null
+CLAUDE_CONFIG_DIR="$(basename "$cfg")" run "iTerm.app" --dry-run --resume yahoo-pane-5c79 "$rcwd"
+popd >/dev/null
+assert "a relative CLAUDE_CONFIG_DIR resolves and reaches the pane as an absolute path" \
+  '[[ $RC -eq 0 && "$(field LAUNCH_CMD)" == *"&& CLAUDE_CONFIG_DIR=$(printf %q "$(cd "$cfg" && pwd)") claude --resume $U1 "* ]]'
 assert "resume dry-run reports LAUNCHED=dry-run"    '[[ "$(field LAUNCHED)" == "dry-run" ]]'
 
 rrun --dry-run --resume="$U1" "$rcwd"
@@ -281,29 +290,50 @@ assert "resume takes no slug (too many args exits 4)" '[[ $RC -eq 4 ]]'
 rrun --dry-run --perm-mode acceptEdits --resume yahoo-pane-5c79 "$rcwd"
 assert "resume passes --perm-mode through"           '[[ "$(field LAUNCH_CMD)" == *"--permission-mode acceptEdits"* ]]'
 
-# Live-name refusal: the fake ps lists FAKE_PS_LINES. It runs before the
-# dry-run exit, so dry-run reaches it too.
+# Live-name refusal: the fake ps lists FAKE_PS_LINES as "pid ppid command".
+# KID is its parent (the subshell the script forked for $(ps …), or the script
+# itself if bash exec'd ps directly) and PARENT is KID's parent, read from the
+# real ps. It runs before the dry-run exit, so dry-run reaches it too.
 cat > "$fk/bin/ps" <<'EOF'
 #!/usr/bin/env bash
-if [ -n "${FAKE_PS_LINES:-}" ]; then printf '%s\n' "$FAKE_PS_LINES"
+if [ -n "${FAKE_PS_LINES:-}" ]; then
+  parent="$(/bin/ps -o ppid= -p "$PPID" | tr -d ' ')"
+  lines="${FAKE_PS_LINES//KID/$PPID}"; printf '%s\n' "${lines//PARENT/$parent}"
 elif [ -z "${FAKE_PS_EMPTY:-}" ]; then cat "$FK/launch" 2>/dev/null; fi
 EOF
 chmod +x "$fk/bin/ps"
 rm -f "$fk/launch"
 prun() { FK="$fk" CLAUDE_CONFIG_DIR="$cfg" PATH="$fk/bin:$PATH" run "iTerm.app" "$@"; }
 
-FAKE_PS_LINES="node /x/cli.js --name yahoo-pane-5c79 --settings {}" prun --dry-run --resume yahoo-pane-5c79 "$rcwd"
+FAKE_PS_LINES="9001 1 node /x/cli.js --name yahoo-pane-5c79 --settings {}" prun --dry-run --resume yahoo-pane-5c79 "$rcwd"
 assert "a live --name holder is refused (exit 7)"    '[[ $RC -eq 7 && "$STDERR" == *"yahoo-pane-5c79"* ]]'
-FAKE_PS_LINES="claude --resume $U1" prun --dry-run --resume yahoo-pane-5c79 "$rcwd"
+FAKE_PS_LINES="9001 1 claude --resume $U1" prun --dry-run --resume yahoo-pane-5c79 "$rcwd"
 assert "a live --resume of the same id is refused (exit 7)" '[[ $RC -eq 7 ]]'
-FAKE_PS_LINES="claude --name yahoo-pane-5c79-extra --settings {}" prun --dry-run --resume yahoo-pane-5c79 "$rcwd"
+FAKE_PS_LINES="9001 1 claude --name yahoo-pane-5c79-extra --settings {}" prun --dry-run --resume yahoo-pane-5c79 "$rcwd"
 assert "a longer name sharing the prefix is not a collision" '[[ $RC -eq 0 ]]'
-# The caller's own shell carries the target on its command line; it isn't a holder.
-FAKE_PS_LINES="/bin/zsh -c ./skills/handoff/scripts/spawn-pane.sh --resume $U1 --name yahoo-pane-5c79 " \
+# This script and the shell that called it carry the target on their command
+# lines; as the script's own process and its ancestor, neither is a holder.
+FAKE_PS_LINES="KID PARENT bash ./skills/handoff/scripts/spawn-pane.sh --dry-run --resume $U1 $rcwd
+PARENT 5001 bash ./skills/handoff/scripts/spawn-pane.sh --dry-run --resume $U1 $rcwd
+5001 1 /bin/zsh -c ./skills/handoff/scripts/spawn-pane.sh --resume $U1 --name yahoo-pane-5c79 " \
   prun --dry-run --resume "$U1" "$rcwd"
-assert "the caller's own spawn-pane.sh command line is not a holder" '[[ $RC -eq 0 ]]'
-FAKE_PS_LINES="claude --name spawn-pane.sh-abcd --settings {}" prun --dry-run --resume spawn-pane.sh-abcd "$rcwd"
+assert "the script and its calling shell are not holders" '[[ $RC -eq 0 ]]'
+# A forked copy of the calling shell (e.g. the shell's side of a pipe) shares its
+# command line but isn't an ancestor; it isn't a holder either.
+FAKE_PS_LINES="KID PARENT bash ./skills/handoff/scripts/spawn-pane.sh --dry-run --resume $U1 $rcwd
+PARENT 5001 bash ./skills/handoff/scripts/spawn-pane.sh --dry-run --resume $U1 $rcwd
+5001 1 /bin/zsh -c ./skills/handoff/scripts/spawn-pane.sh --resume $U1 --name yahoo-pane-5c79 | cat
+5002 5001 /bin/zsh -c ./skills/handoff/scripts/spawn-pane.sh --resume $U1 --name yahoo-pane-5c79 | cat" \
+  prun --dry-run --resume "$U1" "$rcwd"
+assert "a forked copy of the calling shell is not a holder" '[[ $RC -eq 0 ]]'
+# ...but an unrelated process with the same command line is.
+FAKE_PS_LINES="7001 1 /bin/zsh -c claude --resume $U1 --name yahoo-pane-5c79 " prun --dry-run --resume "$U1" "$rcwd"
+assert "a non-ancestor carrying the target is a holder (exit 7)" '[[ $RC -eq 7 ]]'
+# Names read from transcripts can look like the script itself.
+FAKE_PS_LINES="9001 1 claude --name spawn-pane.sh-abcd --settings {}" prun --dry-run --resume spawn-pane.sh-abcd "$rcwd"
 assert "a holder whose name starts with spawn-pane.sh is still refused (exit 7)" '[[ $RC -eq 7 ]]'
+FAKE_PS_LINES="9001 1 claude --name spawn-pane.sh --settings {}" prun --dry-run --resume spawn-pane.sh "$rcwd"
+assert "a holder named exactly spawn-pane.sh is still refused (exit 7)" '[[ $RC -eq 7 ]]'
 
 FAKE_PS_EMPTY="" prun --resume yahoo-pane-5c79 "$rcwd"
 assert "real resume exits 0"                         '[[ $RC -eq 0 ]]'

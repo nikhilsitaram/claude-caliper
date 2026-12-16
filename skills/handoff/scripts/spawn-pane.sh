@@ -134,12 +134,16 @@ fi
 # top-level {"type":"custom-title",...} / {"type":"agent-name",...} records, the
 # last one current (a /rename appends). Only those record lines count: another
 # session's transcript that merely mentions the name in its text is not a match.
+# Resolved once, against the caller's dir: the pane cds to [cwd] before it starts
+# claude, so a relative CLAUDE_CONFIG_DIR would name a different place there.
+config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+case "$config_dir" in /*) ;; *) config_dir="$PWD/$config_dir" ;; esac
 session_name() {
   grep -E '^\{"type":"(custom-title|agent-name)"' "$1" 2>/dev/null | tail -1 |
     sed -nE 's/.*"(customTitle|agentName)":"([^"]*)".*/\2/p'
 }
 resolve_resume() {
-  local config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" dirs=() d p f base hits="" n=0
+  local dirs=() d p f base hits="" n=0
   # Both the path as given and its realpath (macOS /tmp is /private/tmp): which
   # one Claude Code encoded depends on how the original pane was started. Plus
   # the worktrees under it: a session that entered <cwd>/.claude/worktrees/<x>
@@ -190,20 +194,31 @@ resolve_resume() {
 # Refuse to resume a session that is still running: a second holder of the name
 # would be auto-renamed by Claude Code, and two processes on one transcript
 # would interleave. Matches `--name <name>` / `--resume <id>` (or -n / -r) as
-# whole words. Lines invoking spawn-pane.sh (the word followed by a space or the
-# end) are skipped: they are this script and the shell that called it, whose
-# command lines carry the target too. A holder named `spawn-pane.sh-<hex>` is
-# still checked. A
-# session renamed or resumed by hand can slip past this, so SKILL.md also has
-# the caller check ListAgents first.
+# whole words. This script and every process above it (the caller's shell, its
+# Claude session) carry the target on their command lines too, so they are
+# skipped by pid, not by a text match: a holder's name can look like this
+# script's. So are forked copies of them, which share an ancestor's exact command
+# line: the subshell this script forks for $(ps …), or the caller shell's side
+# of a pipe. A session renamed or resumed by hand can slip past this, so SKILL.md
+# also has the caller check ListAgents first.
 refuse_if_live() {
-  local procs line
-  procs="$(ps -Awwo command= 2>/dev/null)"
-  while IFS= read -r line; do
-    case "$line " in *"spawn-pane.sh "*) continue ;; esac
-    case " $line " in
+  local procs pid ppid cmd skip own_cmds p line depth=0
+  procs="$(ps -Awwo pid=,ppid=,command= 2>/dev/null)"
+  skip=" " own_cmds=$'\n' p=$$
+  while [ "$depth" -lt 64 ]; do
+    line="$(printf '%s\n' "$procs" | awk -v p="$p" '$1 == p { print; exit }')"
+    [ -n "$line" ] || break
+    read -r pid ppid cmd <<<"$line"
+    skip="$skip$pid " own_cmds="$own_cmds$cmd"$'\n'
+    case "$ppid" in 0|1) break ;; esac
+    p="$ppid"; depth=$((depth + 1))
+  done
+  while read -r pid ppid cmd; do
+    case "$skip" in *" $pid "*) continue ;; esac
+    case "$own_cmds" in *$'\n'"$cmd"$'\n'*) continue ;; esac
+    case " $cmd " in
       *" --name $name "*|*" -n $name "*|*" --resume $claude_session "*|*" -r $claude_session "*)
-        echo "ERROR: a live session already holds '$name' ($claude_session): $line" >&2
+        echo "ERROR: a live session already holds '$name' ($claude_session): $cmd" >&2
         echo "  Message it by name instead, or close it first." >&2
         exit 7 ;;
     esac
@@ -242,7 +257,7 @@ q_cwd="$(printf '%q' "$cwd")"
 resume_arg="" env_prefix=""
 if [ -n "$claude_session" ]; then
   resume_arg="--resume ${claude_session} "
-  [ -n "${CLAUDE_CONFIG_DIR:-}" ] && env_prefix="CLAUDE_CONFIG_DIR=$(printf '%q' "$CLAUDE_CONFIG_DIR") "
+  [ -n "${CLAUDE_CONFIG_DIR:-}" ] && env_prefix="CLAUDE_CONFIG_DIR=$(printf '%q' "$config_dir") "
 fi
 launch_cmd="cd ${q_cwd} && ${env_prefix}claude ${resume_arg}--name ${name} --settings '${SETTINGS_JSON}'"
 [ -n "$perm_mode" ] && launch_cmd="${launch_cmd} --permission-mode ${perm_mode}"
