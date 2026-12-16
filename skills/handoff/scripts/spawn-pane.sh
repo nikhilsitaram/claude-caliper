@@ -58,6 +58,7 @@ pos1="" pos2="" extra="no"
 # Anything typed onto the pane's launch line (slug, resume target, a name read
 # from a transcript) is held to this charset, so it needs no shell quoting.
 is_safe_token() { case "$1" in ''|*[!a-zA-Z0-9._-]*) return 1 ;; esac; }
+UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -155,7 +156,7 @@ resolve_resume() {
   done
   [ "${#dirs[@]}" -gt 0 ] || { echo "ERROR: no Claude sessions recorded for cwd '$cwd' under $config_dir/projects. Pass the closed pane's original cwd." >&2; exit 6; }
 
-  if [[ "$resume" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+  if [[ "$resume" =~ $UUID_RE ]]; then
     for d in "${dirs[@]}"; do [ -f "$d/$resume.jsonl" ] && hits="$d/$resume.jsonl" && break; done
     [ -n "$hits" ] || { echo "ERROR: no session '$resume' for cwd '$cwd' (looked in: ${dirs[*]})." >&2; exit 6; }
     claude_session="$resume"
@@ -169,6 +170,9 @@ resolve_resume() {
       while IFS= read -r f; do
         [ -n "$f" ] && [ "$(session_name "$f")" = "$resume" ] || continue
         f="$(basename "$f" .jsonl)"
+        # The id comes from the filename and lands on the launch line: only a
+        # session file (<uuid>.jsonl) counts, not e.g. a copied backup.
+        [[ "$f" =~ $UUID_RE ]] || continue
         # One session found under two project dirs is still one session.
         case " $hits " in *" $f "*) continue ;; esac
         hits="${hits:+$hits }$f"; n=$((n + 1))

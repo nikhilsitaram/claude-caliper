@@ -205,6 +205,9 @@ mkdir -p "$proj-sibling"; title "$U9" sib-pane-0009 > "$proj-sibling/$U9.jsonl"
 U10="aaaaaaaa-0000-4000-8000-00000000000a"
 mkdir -p "$proj--claude-worktrees-other"
 title "$U10" twice-pane-000a > "$proj/$U10.jsonl"; cp "$proj/$U10.jsonl" "$proj--claude-worktrees-other/"
+# A non-session file carrying a session's title (a copied backup, or a name with
+# shell metachars) must not count: its basename would land on the launch line.
+cp "$proj/$U1.jsonl" "$proj/yahoo copy.jsonl"; cp "$proj/$U1.jsonl" "$proj/x;echo hi.jsonl"
 # A subagent transcript under a session dir must not count as a session.
 mkdir -p "$proj/$U1/subagents"; title "$U1" yahoo-pane-5c79 > "$proj/$U1/subagents/agent-x.jsonl"
 
