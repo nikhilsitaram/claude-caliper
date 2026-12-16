@@ -143,7 +143,7 @@ cat > "$fk/bin/osascript" <<'EOF'
 #!/usr/bin/env bash
 cat >/dev/null
 case "${2:-}" in
-  *"claude --name "*) printf '%s\n' "$2" > "$FK/launch"; echo "NEW-PANE-ID-42" ;;
+  *"claude --"*) printf '%s\n' "$2" > "$FK/launch"; echo "NEW-PANE-ID-42" ;;
   *) echo "last pane line" ;;
 esac
 EOF
@@ -169,6 +169,109 @@ assert "timed-out launch still prints SESSION_ID (so the pane can be closed)" \
 
 run "iTerm.app" --dry-run nopane /tmp
 assert "dry-run prints no SESSION_ID (no pane exists)" '[[ "$STDOUT" != *"SESSION_ID="* ]]'
+
+# --- --resume: reopen a closed pane by Claude session id or name (gh #372) ---
+# Fixture transcripts live under a temp CLAUDE_CONFIG_DIR, in the project dir
+# Claude Code derives from the cwd: every non-alphanumeric char becomes '-'.
+# The dir is encoded from the physical path; passing the logical path (on macOS
+# $TMPDIR sits under /var -> /private/var) exercises the realpath candidate.
+cfg="$(mktemp -d)"; rcwd="$(mktemp -d)"; trap 'rm -rf "$sp" "$fk" "$cfg" "$rcwd"' EXIT
+proj="$cfg/projects/$(cd "$rcwd" && pwd -P | sed 's/[^a-zA-Z0-9]/-/g')"
+mkdir -p "$proj"
+U1="11111111-1111-4111-8111-111111111111"   # yahoo-pane-5c79
+U2="22222222-2222-4222-8222-222222222222"   # renamed: old-name-0001 -> new-name-0002
+U3="33333333-3333-4333-8333-333333333333"   # coordinator: only mentions yahoo-pane-5c79
+U4="44444444-4444-4444-8444-444444444444"   # dup-name-aaaa
+U5="55555555-5555-4555-8555-555555555555"   # dup-name-aaaa
+U6="66666666-6666-4666-8666-666666666666"   # no name record at all
+U7="77777777-7777-4777-8777-777777777777"   # unsafe name
+title() { printf '{"type":"custom-title","customTitle":"%s","sessionId":"%s"}\n{"type":"agent-name","agentName":"%s","sessionId":"%s"}\n' "$2" "$1" "$2" "$1"; }
+{ echo '{"type":"user","message":"start"}'; title "$U1" yahoo-pane-5c79; } > "$proj/$U1.jsonl"
+{ title "$U2" old-name-0001; echo '{"type":"user","message":"x"}'; title "$U2" new-name-0002; } > "$proj/$U2.jsonl"
+{ title "$U3" coord-0003; echo '{"type":"user","message":"re-open yahoo-pane-5c79 \"customTitle\":\"yahoo-pane-5c79\""}'; } > "$proj/$U3.jsonl"
+title "$U4" dup-name-aaaa > "$proj/$U4.jsonl"
+title "$U5" dup-name-aaaa > "$proj/$U5.jsonl"
+echo '{"type":"user","message":"unnamed"}' > "$proj/$U6.jsonl"
+title "$U7" 'evil;rm-x' > "$proj/$U7.jsonl"
+# A subagent transcript under a session dir must not count as a session.
+mkdir -p "$proj/$U1/subagents"; title "$U1" yahoo-pane-5c79 > "$proj/$U1/subagents/agent-x.jsonl"
+
+SETTINGS_RE=$'--settings \'{"crossSessionInbound":"accept"}\''
+rrun() { CLAUDE_CONFIG_DIR="$cfg" run "iTerm.app" "$@"; }
+
+rrun --dry-run --resume yahoo-pane-5c79 "$rcwd"
+assert "resume by name exits 0"                     '[[ $RC -eq 0 ]]'
+assert "resume by name keeps the original NAME"     '[[ "$(field NAME)" == "yahoo-pane-5c79" ]]'
+assert "resume by name prints the resolved CLAUDE_SESSION" '[[ "$(field CLAUDE_SESSION)" == "$U1" ]]'
+assert "resume LAUNCH_CMD resumes the id under the old name with accept settings" \
+  '[[ "$(field LAUNCH_CMD)" == *"claude --resume $U1 --name yahoo-pane-5c79 $SETTINGS_RE"* ]]'
+assert "resume dry-run reports LAUNCHED=dry-run"    '[[ "$(field LAUNCHED)" == "dry-run" ]]'
+
+rrun --dry-run --resume="$U1" "$rcwd"
+assert "resume by id (=form) exits 0"               '[[ $RC -eq 0 ]]'
+assert "resume by id reads the name from the transcript" '[[ "$(field NAME)" == "yahoo-pane-5c79" ]]'
+
+rrun --dry-run --resume new-name-0002 "$rcwd"
+assert "renamed session resolves by its latest name" '[[ $RC -eq 0 && "$(field CLAUDE_SESSION)" == "$U2" ]]'
+rrun --dry-run --resume old-name-0001 "$rcwd"
+assert "a superseded name no longer resolves (exit 6)" '[[ $RC -eq 6 ]]'
+rrun --dry-run --resume "$U2" "$rcwd"
+assert "resume by id uses the latest name"           '[[ "$(field NAME)" == "new-name-0002" ]]'
+
+rrun --dry-run --resume no-such-pane "$rcwd"
+assert "missing name exits 6"                        '[[ $RC -eq 6 ]]'
+assert "missing name says nothing matched"           '[[ "$STDERR" == *"no-such-pane"* && "$STDOUT" != *"LAUNCH_CMD="* ]]'
+
+rrun --dry-run --resume dup-name-aaaa "$rcwd"
+assert "ambiguous name exits 6"                      '[[ $RC -eq 6 ]]'
+assert "ambiguous name lists every matching id"      '[[ "$STDERR" == *"$U4"* && "$STDERR" == *"$U5"* ]]'
+
+rrun --dry-run --resume 99999999-9999-4999-8999-999999999999 "$rcwd"
+assert "unknown session id exits 6"                  '[[ $RC -eq 6 ]]'
+rrun --dry-run --resume "$U6" "$rcwd"
+assert "session id with no name exits 6"             '[[ $RC -eq 6 ]]'
+rrun --dry-run --resume "$U7" "$rcwd"
+assert "unsafe transcript name is refused (exit 6)"  '[[ $RC -eq 6 && "$STDOUT" != *"evil;rm"* ]]'
+rrun --dry-run --resume 'evil;rm' "$rcwd"
+assert "unsafe --resume target is refused (exit 4)"  '[[ $RC -eq 4 ]]'
+
+rrun --dry-run --resume yahoo-pane-5c79 /tmp
+assert "a cwd with no such session exits 6"          '[[ $RC -eq 6 ]]'
+rrun --dry-run --resume
+assert "--resume with no value exits 4"              '[[ $RC -eq 4 ]]'
+rrun --dry-run --resume yahoo-pane-5c79 some-slug "$rcwd"
+assert "resume takes no slug (too many args exits 4)" '[[ $RC -eq 4 ]]'
+
+rrun --dry-run --perm-mode acceptEdits --resume yahoo-pane-5c79 "$rcwd"
+assert "resume passes --perm-mode through"           '[[ "$(field LAUNCH_CMD)" == *"--permission-mode acceptEdits"* ]]'
+
+# Live-name refusal: the fake ps lists FAKE_PS_LINES. It runs before the
+# dry-run exit, so dry-run reaches it too.
+cat > "$fk/bin/ps" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${FAKE_PS_LINES:-}" ]; then printf '%s\n' "$FAKE_PS_LINES"
+elif [ -z "${FAKE_PS_EMPTY:-}" ]; then cat "$FK/launch" 2>/dev/null; fi
+EOF
+chmod +x "$fk/bin/ps"
+rm -f "$fk/launch"
+prun() { FK="$fk" CLAUDE_CONFIG_DIR="$cfg" PATH="$fk/bin:$PATH" run "iTerm.app" "$@"; }
+
+FAKE_PS_LINES="node /x/cli.js --name yahoo-pane-5c79 --settings {}" prun --dry-run --resume yahoo-pane-5c79 "$rcwd"
+assert "a live --name holder is refused (exit 7)"    '[[ $RC -eq 7 && "$STDERR" == *"yahoo-pane-5c79"* ]]'
+FAKE_PS_LINES="claude --resume $U1" prun --dry-run --resume yahoo-pane-5c79 "$rcwd"
+assert "a live --resume of the same id is refused (exit 7)" '[[ $RC -eq 7 ]]'
+FAKE_PS_LINES="claude --name yahoo-pane-5c79-extra --settings {}" prun --dry-run --resume yahoo-pane-5c79 "$rcwd"
+assert "a longer name sharing the prefix is not a collision" '[[ $RC -eq 0 ]]'
+# The caller's own shell carries the target on its command line; it isn't a holder.
+FAKE_PS_LINES="/bin/zsh -c ./skills/handoff/scripts/spawn-pane.sh --resume $U1 --name yahoo-pane-5c79 " \
+  prun --dry-run --resume "$U1" "$rcwd"
+assert "the caller's own spawn-pane.sh command line is not a holder" '[[ $RC -eq 0 ]]'
+
+FAKE_PS_EMPTY="" prun --resume yahoo-pane-5c79 "$rcwd"
+assert "real resume exits 0"                         '[[ $RC -eq 0 ]]'
+assert "real resume prints the pane SESSION_ID and CLAUDE_SESSION" \
+  '[[ "$(field SESSION_ID)" == "NEW-PANE-ID-42" && "$(field CLAUDE_SESSION)" == "$U1" ]]'
+assert "real resume reports LAUNCHED=yes"            '[[ "$(field LAUNCHED)" == "yes" ]]'
 
 echo "----"
 echo "PASS=$pass FAIL=$fail"
