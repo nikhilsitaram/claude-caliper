@@ -106,13 +106,16 @@ it instead. The script refuses a live holder it can see in `ps` (exit 7), but a 
 resumed or renamed by hand can slip past that check. `[cwd]` is the directory the pane was
 launched in (the main checkout, for coordinate panes). Claude Code files sessions by cwd,
 and the lookup also searches its `.claude/worktrees/*`, where a pane that entered a
-worktree was refiled; that still works after the worktree is removed. Exit 6 means no session, or more than one, has that name there.
-On ambiguity it lists the UUIDs; resume one by UUID.
+worktree was refiled; that still works after the worktree is removed. Exit 6 means no
+usable session, or more than one, matches there. On ambiguity it lists the UUIDs; resume
+one by UUID.
 
 The pane reopens under its original name with its whole conversation loaded, so peers'
 address for it still works and **no re-brief is needed**. Send only what's new since it
 closed. It prints `NAME=`, `CLAUDE_SESSION=`, `SESSION_ID=` and `LAUNCHED=`, the same as a
-spawn, and `--dry-run` previews the resolved id and the launch line.
+spawn, and `--dry-run` previews the resolved id and the launch line. The `SESSION_ID` is a
+new iTerm id, so close the pane by it. For a coordinate item, record it with
+`caliper-coordinate set <slug> --session-id <SESSION_ID>`.
 
 ## Notes
 

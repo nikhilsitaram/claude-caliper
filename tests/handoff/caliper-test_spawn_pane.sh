@@ -201,6 +201,10 @@ mkdir -p "$proj--claude-worktrees-feat"; title "$U8" wt-pane-0008 > "$proj--clau
 # A sibling repo whose path merely extends this one's is not searched.
 U9="99999999-9999-4999-8999-999999999990"
 mkdir -p "$proj-sibling"; title "$U9" sib-pane-0009 > "$proj-sibling/$U9.jsonl"
+# The same session found under both the main and a worktree project dir is one match.
+U10="aaaaaaaa-0000-4000-8000-00000000000a"
+mkdir -p "$proj--claude-worktrees-other"
+title "$U10" twice-pane-000a > "$proj/$U10.jsonl"; cp "$proj/$U10.jsonl" "$proj--claude-worktrees-other/"
 # A subagent transcript under a session dir must not count as a session.
 mkdir -p "$proj/$U1/subagents"; title "$U1" yahoo-pane-5c79 > "$proj/$U1/subagents/agent-x.jsonl"
 
@@ -231,6 +235,8 @@ assert "a worktree-filed session resolves by name from the main checkout" \
   '[[ $RC -eq 0 && "$(field CLAUDE_SESSION)" == "$U8" && "$(field CWD)" == "$rcwd" ]]'
 rrun --dry-run --resume "$U8" "$rcwd"
 assert "a worktree-filed session resolves by id"      '[[ $RC -eq 0 && "$(field NAME)" == "wt-pane-0008" ]]'
+rrun --dry-run --resume twice-pane-000a "$rcwd"
+assert "one session id under two project dirs is not ambiguous" '[[ $RC -eq 0 && "$(field CLAUDE_SESSION)" == "$U10" ]]'
 rrun --dry-run --resume sib-pane-0009 "$rcwd"
 assert "a sibling repo's project dir is not searched (exit 6)" '[[ $RC -eq 6 ]]'
 
@@ -255,6 +261,10 @@ rrun --dry-run --resume yahoo-pane-5c79 /tmp
 assert "a cwd with no such session exits 6"          '[[ $RC -eq 6 ]]'
 rrun --dry-run --resume
 assert "--resume with no value exits 4"              '[[ $RC -eq 4 ]]'
+rrun --dry-run --resume "" "$rcwd"
+assert "--resume with an empty value exits 4, not slug mode" '[[ $RC -eq 4 && "$STDERR" == *"--resume requires"* ]]'
+rrun --dry-run --resume= "$rcwd"
+assert "--resume= with an empty value exits 4"       '[[ $RC -eq 4 ]]'
 rrun --dry-run --resume yahoo-pane-5c79 some-slug "$rcwd"
 assert "resume takes no slug (too many args exits 4)" '[[ $RC -eq 4 ]]'
 

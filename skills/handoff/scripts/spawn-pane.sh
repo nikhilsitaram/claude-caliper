@@ -55,13 +55,17 @@ slug=""
 cwd=""
 pos1="" pos2="" extra="no"
 
+# Anything typed onto the pane's launch line (slug, resume target, a name read
+# from a transcript) is held to this charset, so it needs no shell quoting.
+is_safe_token() { case "$1" in ''|*[!a-zA-Z0-9._-]*) return 1 ;; esac; }
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run)   dry_run="yes"; shift ;;
     --perm-mode) [ $# -ge 2 ] || { echo "ERROR: --perm-mode requires a value." >&2; exit 4; }
                  perm_mode="$2"; shift 2 ;;
     --perm-mode=*) perm_mode="${1#*=}"; shift ;;
-    --resume)    [ $# -ge 2 ] || { echo "ERROR: --resume requires a session id or name." >&2; exit 4; }
+    --resume)    [ $# -ge 2 ] && [ -n "$2" ] || { echo "ERROR: --resume requires a session id or name." >&2; exit 4; }
                  resume="$2"; shift 2 ;;
     --resume=*)  resume="${1#*=}"; [ -n "$resume" ] || { echo "ERROR: --resume requires a session id or name." >&2; exit 4; }
                  shift ;;
@@ -76,18 +80,14 @@ if [ -n "$resume" ]; then
   [ -z "$pos2" ] && [ "$extra" = "no" ] || { echo "ERROR: too many arguments (--resume takes no slug; $USAGE)." >&2; exit 4; }
   cwd="$pos1"
   # The target is grepped for and may be typed onto the launch line: same charset as a slug.
-  case "$resume" in
-    *[!a-zA-Z0-9._-]*) echo "ERROR: --resume '$resume' has unsafe characters — use a session UUID or pane name." >&2; exit 4 ;;
-  esac
+  is_safe_token "$resume" || { echo "ERROR: --resume '$resume' has unsafe characters — use a session UUID or pane name." >&2; exit 4; }
 else
   [ "$extra" = "no" ] || { echo "ERROR: too many arguments." >&2; exit 4; }
   slug="$pos1"; cwd="$pos2"
   [ -n "$slug" ] || { echo "ERROR: a <slug> is required ($USAGE)." >&2; exit 4; }
 fi
 # Slug must be safe to drop straight onto a shell command line as `--name <slug>`.
-[ -n "$resume" ] || case "$slug" in
-  *[!a-zA-Z0-9._-]*) echo "ERROR: slug '$slug' has unsafe characters — use letters, digits, dot, underscore, dash." >&2; exit 4 ;;
-esac
+[ -n "$resume" ] || is_safe_token "$slug" || { echo "ERROR: slug '$slug' has unsafe characters — use letters, digits, dot, underscore, dash." >&2; exit 4; }
 [ -n "$cwd" ] || cwd="$PWD"
 [ -d "$cwd" ] || { echo "ERROR: cwd '$cwd' is not a directory." >&2; exit 4 ;}
 # perm_mode also lands on the launch line typed into the pane, so it needs the same
@@ -169,6 +169,8 @@ resolve_resume() {
       while IFS= read -r f; do
         [ -n "$f" ] && [ "$(session_name "$f")" = "$resume" ] || continue
         f="$(basename "$f" .jsonl)"
+        # One session found under two project dirs is still one session.
+        case " $hits " in *" $f "*) continue ;; esac
         hits="${hits:+$hits }$f"; n=$((n + 1))
       done <<<"$(grep -lF "\"$resume\"" "$d"/*.jsonl 2>/dev/null)"
     done
@@ -178,9 +180,7 @@ resolve_resume() {
     name="$resume"
   fi
   # The name came from a file and is typed onto the launch line: hold it to the slug charset.
-  case "$name" in
-    *[!a-zA-Z0-9._-]*) echo "ERROR: session '$claude_session' is named '$name', which has unsafe characters for the launch line." >&2; exit 6 ;;
-  esac
+  is_safe_token "$name" || { echo "ERROR: session '$claude_session' is named '$name', which has unsafe characters for the launch line." >&2; exit 6; }
 }
 
 # Refuse to resume a session that is still running: a second holder of the name
