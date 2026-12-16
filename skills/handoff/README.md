@@ -49,7 +49,10 @@ launcher reports it couldn't create the pane.
    matches by pane contents, which fails once the name scrolls out of the buffer.
 
 5. To reopen a closed pane, `scripts/spawn-pane.sh --resume <name|uuid> [cwd]`
-   looks the session up in `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<encoded cwd>/`.
+   looks the session up in `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<encoded cwd>/`
+   and its `<encoded cwd>--claude-worktrees-*` siblings. A session that entered a
+   worktree is refiled there, and `claude --resume <uuid>` run from the cwd still
+   finds it, even after the worktree is removed.
    A name matches a transcript's current `custom-title` record exactly. It then
    launches `claude --resume <uuid> --name <original-name>` in a new split, so the
    session keeps its context and its address. A missing or ambiguous target exits 6.

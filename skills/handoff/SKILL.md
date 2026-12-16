@@ -103,9 +103,10 @@ A closed pane's session is still on disk. To bring it back:
 
 First check `ListAgents` for that name: if it is listed, the session is live, so message
 it instead. The script refuses a live holder it can see in `ps` (exit 7), but a session
-resumed or renamed by hand can slip past that check. `[cwd]` must be the pane's original
-directory (the coordinator's main checkout, for coordinate panes), because Claude Code
-files sessions by cwd. Exit 6 means no session, or more than one, has that name there.
+resumed or renamed by hand can slip past that check. `[cwd]` is the directory the pane was
+launched in (the main checkout, for coordinate panes). Claude Code files sessions by cwd,
+and the lookup also searches its `.claude/worktrees/*`, where a pane that entered a
+worktree was refiled; that still works after the worktree is removed. Exit 6 means no session, or more than one, has that name there.
 On ambiguity it lists the UUIDs; resume one by UUID.
 
 The pane reopens under its original name with its whole conversation loaded, so peers'

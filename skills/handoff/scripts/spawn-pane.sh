@@ -138,14 +138,20 @@ session_name() {
     sed -nE 's/.*"(customTitle|agentName)":"([^"]*)".*/\2/p'
 }
 resolve_resume() {
-  local config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" dirs=() d p f hits="" n=0
+  local config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" dirs=() d p f base hits="" n=0
   # Both the path as given and its realpath (macOS /tmp is /private/tmp): which
-  # one Claude Code encoded depends on how the original pane was started.
+  # one Claude Code encoded depends on how the original pane was started. Plus
+  # the worktrees under it: a session that entered <cwd>/.claude/worktrees/<x>
+  # has its whole transcript moved to that worktree's project dir, and
+  # `claude --resume <id>` run from <cwd> still finds it there, even once the
+  # worktree is removed (verified against Claude Code, gh #372).
   for p in "$(CDPATH='' cd "$cwd" && pwd)" "$(CDPATH='' cd "$cwd" && pwd -P)"; do
-    d="$config_dir/projects/$(printf '%s' "$p" | sed 's/[^a-zA-Z0-9]/-/g')"
-    [ -d "$d" ] || continue
-    [ "${#dirs[@]}" -gt 0 ] && [ "${dirs[0]}" = "$d" ] && continue
-    dirs+=("$d")
+    base="$config_dir/projects/$(printf '%s' "$p" | sed 's/[^a-zA-Z0-9]/-/g')"
+    for d in "$base" "$base--claude-worktrees-"*; do
+      [ -d "$d" ] || continue
+      case " ${dirs[*]-} " in *" $d "*) continue ;; esac
+      dirs+=("$d")
+    done
   done
   [ "${#dirs[@]}" -gt 0 ] || { echo "ERROR: no Claude sessions recorded for cwd '$cwd' under $config_dir/projects. Pass the closed pane's original cwd." >&2; exit 6; }
 
@@ -186,7 +192,7 @@ resolve_resume() {
 # the caller check ListAgents first.
 refuse_if_live() {
   local procs line
-  procs="$(ps -Ao command= 2>/dev/null)"
+  procs="$(ps -Awwo command= 2>/dev/null)"
   while IFS= read -r line; do
     case "$line" in *spawn-pane.sh*) continue ;; esac
     case " $line " in
@@ -312,7 +318,7 @@ echo "SESSION_ID=${new_session_id}"
 # entry in the ps listing. By now osascript has exited, so nothing else carries it.
 waited=0
 while [ "$waited" -lt "$REGISTER_TIMEOUT" ]; do
-  if ps -Ao command= | grep -q "[-]-name ${name} --settings"; then
+  if ps -Awwo command= | grep -q "[-]-name ${name} --settings"; then
     echo "LAUNCHED=yes"
     exit 0
   fi

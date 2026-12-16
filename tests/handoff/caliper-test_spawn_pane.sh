@@ -193,6 +193,14 @@ title "$U4" dup-name-aaaa > "$proj/$U4.jsonl"
 title "$U5" dup-name-aaaa > "$proj/$U5.jsonl"
 echo '{"type":"user","message":"unnamed"}' > "$proj/$U6.jsonl"
 title "$U7" 'evil;rm-x' > "$proj/$U7.jsonl"
+# A pane that entered a worktree is filed under the worktree's own project dir
+# (<cwd>/.claude/worktrees/<x> encodes as <proj>--claude-worktrees-<x>), and
+# `claude --resume <id>` from the main checkout still finds it there.
+U8="88888888-8888-4888-8888-888888888888"   # wt-pane-0008, filed under a worktree
+mkdir -p "$proj--claude-worktrees-feat"; title "$U8" wt-pane-0008 > "$proj--claude-worktrees-feat/$U8.jsonl"
+# A sibling repo whose path merely extends this one's is not searched.
+U9="99999999-9999-4999-8999-999999999990"
+mkdir -p "$proj-sibling"; title "$U9" sib-pane-0009 > "$proj-sibling/$U9.jsonl"
 # A subagent transcript under a session dir must not count as a session.
 mkdir -p "$proj/$U1/subagents"; title "$U1" yahoo-pane-5c79 > "$proj/$U1/subagents/agent-x.jsonl"
 
@@ -217,6 +225,14 @@ rrun --dry-run --resume old-name-0001 "$rcwd"
 assert "a superseded name no longer resolves (exit 6)" '[[ $RC -eq 6 ]]'
 rrun --dry-run --resume "$U2" "$rcwd"
 assert "resume by id uses the latest name"           '[[ "$(field NAME)" == "new-name-0002" ]]'
+
+rrun --dry-run --resume wt-pane-0008 "$rcwd"
+assert "a worktree-filed session resolves by name from the main checkout" \
+  '[[ $RC -eq 0 && "$(field CLAUDE_SESSION)" == "$U8" && "$(field CWD)" == "$rcwd" ]]'
+rrun --dry-run --resume "$U8" "$rcwd"
+assert "a worktree-filed session resolves by id"      '[[ $RC -eq 0 && "$(field NAME)" == "wt-pane-0008" ]]'
+rrun --dry-run --resume sib-pane-0009 "$rcwd"
+assert "a sibling repo's project dir is not searched (exit 6)" '[[ $RC -eq 6 ]]'
 
 rrun --dry-run --resume no-such-pane "$rcwd"
 assert "missing name exits 6"                        '[[ $RC -eq 6 ]]'
