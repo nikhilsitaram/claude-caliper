@@ -115,7 +115,7 @@ address for it still works and **no re-brief is needed**. Send only what's new s
 closed. It prints `NAME=`, `CLAUDE_SESSION=`, `SESSION_ID=` and `LAUNCHED=`, the same as a
 spawn, and `--dry-run` previews the resolved id and the launch line. The `SESSION_ID` is a
 new iTerm id, so close the pane by it. For a coordinate item, record it with
-`caliper-coordinate set <slug> --session-id <SESSION_ID>`.
+`caliper-coordinate set <slug> --pane-name <NAME> --session-id <SESSION_ID>`.
 
 ## Notes
 

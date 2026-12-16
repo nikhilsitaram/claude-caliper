@@ -190,15 +190,17 @@ resolve_resume() {
 # Refuse to resume a session that is still running: a second holder of the name
 # would be auto-renamed by Claude Code, and two processes on one transcript
 # would interleave. Matches `--name <name>` / `--resume <id>` (or -n / -r) as
-# whole words. Lines mentioning spawn-pane.sh are skipped: they are this script
-# and the shell that called it, whose command lines carry the target too. A
+# whole words. Lines invoking spawn-pane.sh (the word followed by a space or the
+# end) are skipped: they are this script and the shell that called it, whose
+# command lines carry the target too. A holder named `spawn-pane.sh-<hex>` is
+# still checked. A
 # session renamed or resumed by hand can slip past this, so SKILL.md also has
 # the caller check ListAgents first.
 refuse_if_live() {
   local procs line
   procs="$(ps -Awwo command= 2>/dev/null)"
   while IFS= read -r line; do
-    case "$line" in *spawn-pane.sh*) continue ;; esac
+    case "$line " in *"spawn-pane.sh "*) continue ;; esac
     case " $line " in
       *" --name $name "*|*" -n $name "*|*" --resume $claude_session "*|*" -r $claude_session "*)
         echo "ERROR: a live session already holds '$name' ($claude_session): $line" >&2
@@ -234,9 +236,15 @@ invoker_id="${invoker_id##*:}"
 # never collide.
 q_cwd="$(printf '%q' "$cwd")"
 # --name stays directly before --settings in both forms: the wait below matches that pair.
-resume_arg=""
-[ -n "$claude_session" ] && resume_arg="--resume ${claude_session} "
-launch_cmd="cd ${q_cwd} && claude ${resume_arg}--name ${name} --settings '${SETTINGS_JSON}'"
+# A new pane starts a fresh login shell, so it doesn't inherit this env: a resume
+# carries CLAUDE_CONFIG_DIR over, so claude reads the config dir the transcript
+# was found in.
+resume_arg="" env_prefix=""
+if [ -n "$claude_session" ]; then
+  resume_arg="--resume ${claude_session} "
+  [ -n "${CLAUDE_CONFIG_DIR:-}" ] && env_prefix="CLAUDE_CONFIG_DIR=$(printf '%q' "$CLAUDE_CONFIG_DIR") "
+fi
+launch_cmd="cd ${q_cwd} && ${env_prefix}claude ${resume_arg}--name ${name} --settings '${SETTINGS_JSON}'"
 [ -n "$perm_mode" ] && launch_cmd="${launch_cmd} --permission-mode ${perm_mode}"
 
 echo "NAME=${name}"

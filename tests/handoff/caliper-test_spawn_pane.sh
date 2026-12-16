@@ -46,6 +46,8 @@ assert "LAUNCH_CMD sets crossSessionInbound accept" \
   $'[[ "$(field LAUNCH_CMD)" == *"--settings \'{\\"crossSessionInbound\\":\\"accept\\"}\'"* ]]'
 assert "dry-run reports LAUNCHED=dry-run"   '[[ "$(field LAUNCHED)" == "dry-run" ]]'
 assert "no --permission-mode by default"    '[[ "$(field LAUNCH_CMD)" != *"--permission-mode"* ]]'
+CLAUDE_CONFIG_DIR=/some/config run "iTerm.app" --dry-run fresh /tmp
+assert "a fresh spawn never carries CLAUDE_CONFIG_DIR" '[[ $RC -eq 0 && "$(field LAUNCH_CMD)" != *CLAUDE_CONFIG_DIR* ]]'
 
 # --- invoker session id: split targets handoff's own pane, not the focused one ---
 ITERM_SESSION_ID="w0t2p1:ABC-123-DEF" run "iTerm.app" --dry-run tabbed /tmp
@@ -208,6 +210,8 @@ title "$U10" twice-pane-000a > "$proj/$U10.jsonl"; cp "$proj/$U10.jsonl" "$proj-
 # A non-session file carrying a session's title (a copied backup, or a name with
 # shell metachars) must not count: its basename would land on the launch line.
 cp "$proj/$U1.jsonl" "$proj/yahoo copy.jsonl"; cp "$proj/$U1.jsonl" "$proj/x;echo hi.jsonl"
+U11="bbbbbbbb-0000-4000-8000-00000000000b"   # named like the script itself
+title "$U11" spawn-pane.sh-abcd > "$proj/$U11.jsonl"
 # A subagent transcript under a session dir must not count as a session.
 mkdir -p "$proj/$U1/subagents"; title "$U1" yahoo-pane-5c79 > "$proj/$U1/subagents/agent-x.jsonl"
 
@@ -220,6 +224,9 @@ assert "resume by name keeps the original NAME"     '[[ "$(field NAME)" == "yaho
 assert "resume by name prints the resolved CLAUDE_SESSION" '[[ "$(field CLAUDE_SESSION)" == "$U1" ]]'
 assert "resume LAUNCH_CMD resumes the id under the old name with accept settings" \
   '[[ "$(field LAUNCH_CMD)" == *"claude --resume $U1 --name yahoo-pane-5c79 $SETTINGS_RE"* ]]'
+# The pane's fresh shell doesn't inherit the caller's env: carry the config dir over.
+assert "resume LAUNCH_CMD carries the CLAUDE_CONFIG_DIR it resolved in" \
+  '[[ "$(field LAUNCH_CMD)" == *"&& CLAUDE_CONFIG_DIR=$(printf %q "$cfg") claude --resume "* ]]'
 assert "resume dry-run reports LAUNCHED=dry-run"    '[[ "$(field LAUNCHED)" == "dry-run" ]]'
 
 rrun --dry-run --resume="$U1" "$rcwd"
@@ -295,6 +302,8 @@ assert "a longer name sharing the prefix is not a collision" '[[ $RC -eq 0 ]]'
 FAKE_PS_LINES="/bin/zsh -c ./skills/handoff/scripts/spawn-pane.sh --resume $U1 --name yahoo-pane-5c79 " \
   prun --dry-run --resume "$U1" "$rcwd"
 assert "the caller's own spawn-pane.sh command line is not a holder" '[[ $RC -eq 0 ]]'
+FAKE_PS_LINES="claude --name spawn-pane.sh-abcd --settings {}" prun --dry-run --resume spawn-pane.sh-abcd "$rcwd"
+assert "a holder whose name starts with spawn-pane.sh is still refused (exit 7)" '[[ $RC -eq 7 ]]'
 
 FAKE_PS_EMPTY="" prun --resume yahoo-pane-5c79 "$rcwd"
 assert "real resume exits 0"                         '[[ $RC -eq 0 ]]'
