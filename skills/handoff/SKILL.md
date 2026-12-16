@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Use when the user wants to hand scoped work to a fresh, visible Claude session in a new iTerm2 pane — "/handoff", "hand this off to another session", "spin up a pane and have it do X", "open a new claude in a split and tell it to…", "delegate this to a sidecar session", "kick off a parallel session for this".
+description: Use when the user wants to hand scoped work to a fresh, visible Claude session in a new iTerm2 pane — "/handoff", "hand this off to another session", "spin up a pane and have it do X", "open a new claude in a split and tell it to…", "delegate this to a sidecar session", "kick off a parallel session for this", "reopen/resume the <name> pane".
 ---
 
 # /handoff — delegate scoped work to a sibling session in a new iTerm2 pane
@@ -92,6 +92,26 @@ Once the sibling reports it's finished and cleaned up, close its pane by id:
 `./skills/handoff/scripts/close-pane.sh <SESSION_ID>` (Ctrl-C to exit
 claude, then close). Don't match panes by their contents: once the session name scrolls out
 of the buffer, nothing matches. Exit 3 means the pane was already closed.
+
+## Reopen a closed pane
+
+A closed pane's session is still on disk. To bring it back:
+
+```text
+./skills/handoff/scripts/spawn-pane.sh --resume <name|claude-session-uuid> [cwd]
+```
+
+First check `ListAgents` for that name: if it is listed, the session is live, so message
+it instead. The script refuses a live holder it can see in `ps` (exit 7), but a session
+resumed or renamed by hand can slip past that check. `[cwd]` must be the pane's original
+directory (the coordinator's main checkout, for coordinate panes), because Claude Code
+files sessions by cwd. Exit 6 means no session, or more than one, has that name there.
+On ambiguity it lists the UUIDs; resume one by UUID.
+
+The pane reopens under its original name with its whole conversation loaded, so peers'
+address for it still works and **no re-brief is needed**. Send only what's new since it
+closed. It prints `NAME=`, `CLAUDE_SESSION=`, `SESSION_ID=` and `LAUNCHED=`, the same as a
+spawn, and `--dry-run` previews the resolved id and the launch line.
 
 ## Notes
 

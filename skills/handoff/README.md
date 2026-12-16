@@ -48,6 +48,13 @@ launcher reports it couldn't create the pane.
    the iTerm2 id the launcher printed: Ctrl-C three times, then close. It never
    matches by pane contents, which fails once the name scrolls out of the buffer.
 
+5. To reopen a closed pane, `scripts/spawn-pane.sh --resume <name|uuid> [cwd]`
+   looks the session up in `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<encoded cwd>/`.
+   A name matches a transcript's current `custom-title` record exactly. It then
+   launches `claude --resume <uuid> --name <original-name>` in a new split, so the
+   session keeps its context and its address. A missing or ambiguous target exits 6.
+   A target a running process already holds exits 7.
+
 The new session launches in the caller's directory with interactive permissions
 by default; pass `--perm-mode acceptEdits` to the launcher for hands-off editing.
 
@@ -63,9 +70,10 @@ by default; pass `--perm-mode acceptEdits` to the launcher for hands-off editing
 
 - `SKILL.md` — model-facing instructions.
 - `scripts/spawn-pane.sh` — the iTerm2 launcher (guard, unique name, split, wait;
-  prints `SESSION_ID=`).
+  prints `SESSION_ID=`). `--resume` reopens a closed pane's session instead.
 - `scripts/close-pane.sh` — closes a pane by its `SESSION_ID`.
 
 Tests: `tests/handoff/caliper-test_*.sh` (guards, name/arg validation,
-launch-line construction, the `SESSION_ID` and close paths). They use `--dry-run`
+launch-line construction, the `SESSION_ID` and close paths, and `--resume`
+resolution against fixture transcripts). They use `--dry-run`
 or a fake `osascript`, so they need no iTerm2 and run on CI.
